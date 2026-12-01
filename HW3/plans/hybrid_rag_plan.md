@@ -92,7 +92,7 @@ HW3/
 | A3 | A | `embed`、`vectorstore` | A2 | ✅ done | [`.done.A3-embed-vectorstore.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A3-embed-vectorstore.md) |
 | A4 | A | `main.py`、`build.py`、fixtures | A1–A3 | ✅ done | [`.done.A4-build.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A4-build.md) |
 | A5 | A | `lexical`、`fusion`、`retrieve`（含 RRF 規則定案） | A1–A4 | ✅ done | [`.done.A5-lexical-fusion-retrieve.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A5-lexical-fusion-retrieve.md) |
-| B1 | B | `llm.py`、`prompt.py`（LLM、RAG/Plain chain） | A1 | ⏳ todo | [`B1-llm-prompt.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B1-llm-prompt.md) |
+| B1 | B | `llm.py`、`prompt.py`（LLM、RAG/Plain chain） | A1 | ✅ done | [`.done.B1-llm-prompt.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B1-llm-prompt.md) |
 | B2 | B | `semantic.py` + 接通 `retrieve.py` | A3, A4, A5 | ⏳ todo | [`B2-semantic-retrieve.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B2-semantic-retrieve.md) |
 | B3 | B | `cli.py`（`main.py query`，先接 `fake_retrieve` 再整合） | B1 | ⏳ todo | [`B3-cli.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B3-cli.md) |
 | B4 | B | `evaluate.py`（`main.py eval`、`compare.md`、`retrieval_eval.md`） | B1, B2 | ⏳ todo | [`B4-evaluate.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B4-evaluate.md) |
