@@ -3,8 +3,6 @@
 - mode：lexical / semantic / hybrid；k 預設為 config 的 k_final；回傳前 k 筆，rank 重新編號為 1..k，
   每個 docid 至多一筆。可用筆數不足 k 時回傳較少的筆數。
 - retriever 第一次使用時建立，整個 process 只建立一次；hybrid 共用 lexical、semantic 的實例。
-- **semantic 尚未接上**（B 的 `rag/semantic.py`）：mode 為 semantic 或 hybrid 時 raise NotImplementedError。
-  接上時只需修改 `_semantic()`。fusion 的驗證暫時使用 scratch 中的語意查詢。
 """
 from __future__ import annotations
 
@@ -27,9 +25,8 @@ def _lexical() -> BaseRetriever:
 
 @cache
 def _semantic() -> BaseRetriever:
-    raise NotImplementedError(
-        "semantic 尚未接上（B 的 rag/semantic.py 完成後才能使用 semantic / hybrid 模式）；"
-        "目前請使用 mode='lexical'")
+    from rag.semantic import SemanticRetriever    # 延後匯入：只在用到時載入 FAISS 與 DocStore
+    return SemanticRetriever.from_config()
 
 
 @cache
