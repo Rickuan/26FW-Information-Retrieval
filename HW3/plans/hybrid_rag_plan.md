@@ -95,7 +95,7 @@ HW3/
 | B1 | B | `llm.py`、`prompt.py`（LLM、RAG/Plain chain） | A1 | ✅ done | [`.done.B1-llm-prompt.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B1-llm-prompt.md) |
 | B2 | B | `semantic.py` + 接通 `retrieve.py` | A3, A4, A5 | ✅ done | [`.done.B2-semantic-retrieve.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B2-semantic-retrieve.md) |
 | B3 | B | `cli.py`（`main.py query`，`--compare`/`--show-context`/`--no-cache`） | B1, B2 | ✅ done | [`.done.B3-cli.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B3-cli.md) |
-| B4 | B | `evaluate.py`（`main.py eval`、`compare.md`、`retrieval_eval.md`） | B1, B2 | ⏳ todo | [`B4-evaluate.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B4-evaluate.md) |
+| B4 | B | `evaluate.py`（`main.py eval`、`compare.md`、`retrieval_eval.md`） | B1, B2 | ✅ done | [`.done.B4-evaluate.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B4-evaluate.md) |
 | B5 | B | 截圖、`README.md`、一頁說明彙整與打包 | B3, B4, C2 | ⏳ todo | [`B5-docs-package.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B5-docs-package.md) |
 | C1 | **共同** | `eval/testset.jsonl`（每人 5–8 題 fact 題含 ≥ 2 題 paraphrase） | A1 | ⏳ todo | — |
 | C2 | **共同** | 全量 `eval` 調參（`semantic_min_score`、`k_each`/`k_final`）、各自報告段落、乾淨 clone 重現 | B4, C1 | ⏳ todo | — |
