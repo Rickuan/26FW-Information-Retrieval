@@ -3,6 +3,7 @@
 - mode：lexical / semantic / hybrid；k 預設為 config 的 k_final；回傳前 k 筆，rank 重新編號為 1..k，
   每個 docid 至多一筆。可用筆數不足 k 時回傳較少的筆數。
 - retriever 第一次使用時建立，整個 process 只建立一次；hybrid 共用 lexical、semantic 的實例。
+- hybrid 啟用每一路第 1 名保證（config `guarantee_top1`，A6）時，保證對應這次的 k（k ≥ 3 才套用）。
 """
 from __future__ import annotations
 
@@ -54,6 +55,9 @@ def retrieve(query: str, k: int | None = None,
         k = int(get_config()["retrieval"]["k_final"])
     if isinstance(k, bool) or not isinstance(k, int) or k < 1:
         raise ValueError(f"k 必須是 ≥ 1 的整數，實際為 {k!r}")
-    docs = _FACTORIES[mode]().invoke(query)[:k]
+    retriever = _FACTORIES[mode]()
+    if mode == "hybrid" and retriever.guarantee_k is not None:
+        retriever = retriever.model_copy(update={"guarantee_k": k})   # 淺複製：共用兩路的 retriever
+    docs = retriever.invoke(query)[:k]
     return [Document(page_content=d.page_content, metadata={**d.metadata, "rank": i, "sources": list(d.metadata["sources"])})
             for i, d in enumerate(docs, 1)]

@@ -12,7 +12,7 @@ query
  ├─▶ 詞彙：stop+stem → HW2 VSM (ltc.ltc) → top-N 篇 → 每篇挑最佳 passage
  └─▶ 語意：embedding → FAISS (cosine)   → top-N passage → 依 docid 去重
        ▼
-  RRF 合併（k=60，以 docid 為單位）→ top-k 篇 → Prompt（附引用 ID）→ ChatOllama → 回答 + References
+  RRF 合併（k=60，以 docid 為單位）+ 每路第 1 名保證 → top-k 篇 → Prompt（附引用 ID）→ ChatOllama → 回答 + References
 ```
 
 - **評分重點**：(1) ClueWeb09 問題正確回答；(2) **埋入語料的特殊 token** 問題正確回答；(3) 展示**有 RAG vs 無 RAG** 差異。
@@ -57,7 +57,7 @@ HW3/
   - `[corpus]`：`source_warc = "dataset/04.warc"`、`injected_warc = "dataset/04_injected.warc"`
   - `[llm]`：`model = "qwen3:8b"`、`temperature = 0`、`num_ctx = 8192`、`disable_thinking = true`
   - `[embed]`：`model = "embeddinggemma"`、`query_prefix = "task: search result | query: "`、`doc_prefix = "title: none | text: "`、`dim = 768`、`batch_size = 64`（前綴空白原樣保留）
-  - `[retrieval]`：`k_each = 20`、`k_final = 5`、`rrf_k = 60`、`semantic_min_score = 0.30`、`passage_words = 300`、`passage_stride = 250`、`prompt_passage_max_words = 300`
+  - `[retrieval]`：`k_each = 20`、`k_final = 5`、`rrf_k = 60`、`semantic_min_score = 0.30`、`guarantee_top1 = true`、`passage_words = 300`、`passage_stride = 250`、`prompt_passage_max_words = 300`
   - `[paths]`：`index_dir = "index"`、`docstore = "store/docstore.sqlite"`、`vectorstore_dir = "store/vectorstore"`、`embed_ckpt_dir = "store/embed_ckpt"`、`build_meta = "store/build_meta.json"`、`fixtures_dir = "fixtures"`、`output_dir = "output"`
   - `[[inject.tokens]]`：每位成員一組 `{student_id, sentence, target_trec_ids}`（固定 3 篇 `text/html`，至少 1 篇 `docid < 200`，學號純數字且在原語料查無結果；本規格與程式不得寫死具體 ID）
 - **`config.local.toml`**：逐鍵覆寫（表格遞迴合併），禁止修改 `[embed]`、`[paths]`、`[[inject.tokens]]`（違反 raise `ConfigError`）。設定 `[runtime] use_fixtures = true` 為切換 fixtures 的唯一方式（`query`/`eval` 改讀 `fixtures/<相對路徑>`；`build` 不讀此開關，改以 `--limit N` 決定）。
@@ -80,24 +80,25 @@ HW3/
 1. 不得單方面修改 1.3、1.4 契約；新增待查事項沿用 `VERIFY-xx` 格式回報，不得猜測。
 2. `hwlib` 僅能透過 `rag/hw_bridge.py` 呼叫；embedding 僅能使用 `rag/embed.py`（禁止他處建 `OllamaEmbeddings` 或加前綴）。
 3. 參數一律讀自 config；進度與提示寫 `stderr`，結果寫 `stdout`。
-4. **單元測試（`unittest`）**：僅涵蓋 `passages`、`fusion`、`embed`（自建小資料，不依賴 `fixtures/`）。檔頭需將 `HW3/src` 插入 `sys.path` 並用 `from rag.xxx import ...`。執行指令（於 `HW3/`）：`for f in src/rag/*.test.py; do uv run python "$f" || break; done`（不可用 `-m unittest`）。
+4. **單元測試（`unittest`）**：僅涵蓋 `passages`、`fusion`、`embed`（自建小資料，不依賴 `fixtures/`）；`fusion` 共 31 項，含每路第 1 名保證 11 項（k = 1、2 不套用、門檻後的語意最高名次、分數保留原值等，見 `A6` 第 5 節）。檔頭需將 `HW3/src` 插入 `sys.path` 並用 `from rag.xxx import ...`。執行指令（於 `HW3/`）：`for f in src/rag/*.test.py; do uv run python "$f" || break; done`（不可用 `-m unittest`）。
 5. 相依元件未完成前以同介面假實作（如 `fake_retrieve()`）先行開發；prompt 最終調整須在 `qwen3:8b` 上完成。
 
 ### 1.6 工項追蹤表（Task Tracking）
 
 | 工項 | 負責 | 範圍 | 相依 | 狀態 | Planning 檔 |
 |---|---|---|---|---|---|
-| A1 | A | `hwlib`、`config`、`hw_bridge`、`inject_warc` | — | ✅ done | [`.done.A1-hwlib-config-bridge.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A1-hwlib-config-bridge.md) |
-| A2 | A | `docstore`、`passages` | A1 | ✅ done | [`.done.A2-docstore-passages.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A2-docstore-passages.md) |
-| A3 | A | `embed`、`vectorstore` | A2 | ✅ done | [`.done.A3-embed-vectorstore.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A3-embed-vectorstore.md) |
-| A4 | A | `main.py`、`build.py`、fixtures | A1–A3 | ✅ done | [`.done.A4-build.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A4-build.md) |
-| A5 | A | `lexical`、`fusion`、`retrieve`（含 RRF 規則定案） | A1–A4 | ✅ done | [`.done.A5-lexical-fusion-retrieve.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.A5-lexical-fusion-retrieve.md) |
-| B1 | B | `llm.py`、`prompt.py`（LLM、RAG/Plain chain） | A1 | ✅ done | [`.done.B1-llm-prompt.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B1-llm-prompt.md) |
-| B2 | B | `semantic.py` + 接通 `retrieve.py` | A3, A4, A5 | ✅ done | [`.done.B2-semantic-retrieve.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B2-semantic-retrieve.md) |
-| B3 | B | `cli.py`（`main.py query`，`--compare`/`--show-context`/`--no-cache`） | B1, B2 | ✅ done | [`.done.B3-cli.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B3-cli.md) |
-| B4 | B | `evaluate.py`（`main.py eval`、`compare.md`、`retrieval_eval.md`） | B1, B2 | ✅ done | [`.done.B4-evaluate.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.B4-evaluate.md) |
-| B5 | B | 截圖、`README.md`、一頁說明彙整與打包 | B3, B4, C2 | ⏳ todo | [`B5-docs-package.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/B5-docs-package.md) |
-| C1 | **共同** | `eval/testset.jsonl`（每人 5–8 題 fact 題含 ≥ 2 題 paraphrase） | A1 | ⏳ todo | — |
+| A1 | A | `hwlib`、`config`、`hw_bridge`、`inject_warc` | — | ✅ done | [`.done.A1-hwlib-config-bridge.md`](.done.A1-hwlib-config-bridge.md) |
+| A2 | A | `docstore`、`passages` | A1 | ✅ done | [`.done.A2-docstore-passages.md`](.done.A2-docstore-passages.md) |
+| A3 | A | `embed`、`vectorstore` | A2 | ✅ done | [`.done.A3-embed-vectorstore.md`](.done.A3-embed-vectorstore.md) |
+| A4 | A | `main.py`、`build.py`、fixtures | A1–A3 | ✅ done | [`.done.A4-build.md`](.done.A4-build.md) |
+| A5 | A | `lexical`、`fusion`、`retrieve`（含 RRF 規則定案） | A1–A4 | ✅ done | [`.done.A5-lexical-fusion-retrieve.md`](.done.A5-lexical-fusion-retrieve.md) |
+| A6 | A | fusion 加入每路第 1 名保證規則（依 C2 第一次分析） | A5、C2 的第一次分析 | 🔄 實作與驗證完成，待提交 | [`A6-fusion-top1-guarantee.md`](A6-fusion-top1-guarantee.md) |
+| B1 | B | `llm.py`、`prompt.py`（LLM、RAG/Plain chain） | A1 | ✅ done | [`.done.B1-llm-prompt.md`](.done.B1-llm-prompt.md) |
+| B2 | B | `semantic.py` + 接通 `retrieve.py` | A3, A4, A5 | ✅ done | [`.done.B2-semantic-retrieve.md`](.done.B2-semantic-retrieve.md) |
+| B3 | B | `cli.py`（`main.py query`，`--compare`/`--show-context`/`--no-cache`） | B1, B2 | ✅ done | [`.done.B3-cli.md`](.done.B3-cli.md) |
+| B4 | B | `evaluate.py`（`main.py eval`、`compare.md`、`retrieval_eval.md`） | B1, B2 | ✅ done | [`.done.B4-evaluate.md`](.done.B4-evaluate.md) |
+| B5 | B | 截圖、`README.md`、一頁說明彙整與打包 | B3, B4, C2 | ⏳ todo | [`B5-docs-package.md`](B5-docs-package.md) |
+| C1 | **共同** | `eval/testset.jsonl`（每人 5–8 題 fact 題含 ≥ 2 題 paraphrase） | A1 | 進行中（A 完成 8 題，B 待補） | — |
 | C2 | **共同** | 全量 `eval` 調參（`semantic_min_score`、`k_each`/`k_final`）、各自報告段落、乾淨 clone 重現 | B4, C1 | ⏳ todo | — |
 
 ---
@@ -110,7 +111,8 @@ HW3/
 - **`rag/vectorstore.py`**：`load_vectorstore(fixtures: bool) -> FAISS` 內部會呼叫 `require_build_done`、檢查 `embed` 設定一致性（不符 raise `EmbedMismatchError`）、以查詢模式 `PrefixedOllamaEmbeddings`（`num_gpu=0` CPU 執行，避免與 LLM 搶 GPU）及 `DistanceStrategy.MAX_INNER_PRODUCT` 載入並驗證 `IndexFlatIP` 與維度。
 - **`rag/lexical.py`、`fusion.py`、`retrieve.py`**：
   - `LexicalRetriever` 走 `hw_bridge.preprocess` + `Ranker.search`（不經 HW2 query parser）；RRF 合併採 `1/(rrf_k + rank)`，**過濾「只出現在語意路且 cosine < `semantic_min_score`（0.30）」的文件**，同分時「兩路皆有 > 僅詞彙 > 僅語意 > docid 遞增」。
-  - `retrieve()` 目前於 `semantic` / `hybrid` 模式會 raise `NotImplementedError`；B2 完成後於 `retrieve.py` 接上 `SemanticRetriever`（建議介面與 `LexicalRetriever` 一致：`from_config(cfg=None)` 與 `k` 屬性）。
+  - **每路第 1 名保證**（`guarantee_top1 = true`，A6）：詞彙那一路的第 1 名，與語意那一路在門檻過濾後的最高名次文件，若不在前 k 名，就取代前 k 名中名次最低的非保證文件，前 k 名依原合併順序排列；k = 該次 `retrieve()` 的 k，**只在 k ≥ 3 時套用**（k = 1、2 時合併第 1 名代表兩路共識，不可擠掉）。兩路第 1 名相同時只保證一篇（必為合併第 1 名）。**名次由合併規則決定，score 為原始 RRF 分數，因此相鄰名次的分數可能不是遞減**。
+  - `retrieve()` 的 `semantic` 模式使用 `SemanticRetriever`（B2 已接上）；`hybrid` 模式以 `HybridRetriever` 合併 `LexicalRetriever` 與 `SemanticRetriever` 兩路。兩個 retriever 介面一致（`from_config(cfg=None)`、`k` 屬性），整個 process 各建立一次，hybrid 共用同一組實例。
 
 ---
 
@@ -157,7 +159,7 @@ HW3/
 ## 4. 共同工作與關鍵提醒
 
 - **共同工作**：各自撰寫 **5–8 題** fact 題（含 ≥ 2 題 `paraphrase: true`）與 token 題填入 `eval/testset.jsonl`；整合後跑 `eval` 微調參數與各自分擔的說明文件。
-- **關鍵踩雷提醒**（詳見 [`.done.VERIFY-log.md`](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/.done.VERIFY-log.md)）：
+- **關鍵踩雷提醒**（詳見 [`.done.VERIFY-log.md`](.done.VERIFY-log.md)）：
   1. `DistanceStrategy` 必須從 `langchain_community.vectorstores.utils` 匯入（從 `.vectorstores` 匯入會拿到 kinetica 同名 enum 導致靜默建 L2）；`load_local` 不保存 `distance_strategy`，載入時須再傳一次並加 `allow_dangerous_deserialization=True`。
   2. `charset-normalizer==3.5.2` 須鎖定（影響 bs4 解碼結果）。
   3. Ollama 查詢模式 `num_gpu=0` 與 `qwen3:8b` 可共存；超過 2,048 tokens 的 passage 由 Ollama 預設靜默截斷（不可設 `truncate=false`）。
