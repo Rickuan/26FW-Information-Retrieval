@@ -1,4 +1,4 @@
-"""rag.fusion 的單元測試（規格 1.6-7；測試清單見 plans/.done.A5-lexical-fusion-retrieve.md 第 6 節）。
+"""rag.fusion 的單元測試（規格 1.5-4；測試清單見 plans/.done.A5-lexical-fusion-retrieve.md 第 6 節、plans/A6-fusion-top1-guarantee.md 第 5 節）。
 
 只用測試內自建的 Document，不依賴 fixtures 或全量產物。
 執行（在 HW3/ 下）：uv run python src/rag/fusion.test.py
@@ -178,6 +178,106 @@ class HybridRetrieverTest(unittest.TestCase):
         cfg = {"retrieval": {"rrf_k": 60, "semantic_min_score": 0.3}}
         r = HybridRetriever.from_config(FakeRetriever(docs=[]), FakeRetriever(docs=[]), cfg)
         self.assertEqual((r.rrf_k, r.semantic_min_score), (60, 0.3))
+
+
+def dump(docs):
+    return [(d.page_content, d.metadata) for d in docs]
+
+
+class GuaranteeTest(unittest.TestCase):
+    """每一路第 1 名保證（A6；plans/A6-fusion-top1-guarantee.md 第 3、5 節）。
+
+    情境：docid 11–14 兩路都有（RRF ≥ 2/65），只在一路第 1 名的文件只有 1/61，合併後排在它們之後。
+    """
+
+    def test_none_equals_default(self):
+        L, S = lex(1, 11, 12, 13, 14), sem(2, 11, 12, 13, 14)
+        self.assertEqual(dump(rrf_fuse(L, S, rrf_k=K, guarantee_k=None)), dump(rrf_fuse(L, S, rrf_k=K)))
+
+    def test_semantic_only_top1_replaces_kth(self):
+        # f07 情境：語意第 1 名（2）只在語意那一路
+        L, S = lex(11, 12, 13, 14), sem(2, 11, 12, 13, 14)
+        self.assertEqual(ids(rrf_fuse(L, S, rrf_k=K))[:4], [11, 12, 13, 14])
+        self.assertEqual(ids(rrf_fuse(L, S, rrf_k=K, guarantee_k=3)), [11, 12, 2, 13, 14])
+
+    def test_lexical_only_top1_replaces_kth(self):
+        # f05 情境：詞彙第 1 名（1）只在詞彙那一路
+        L, S = lex(1, 11, 12, 13, 14), sem(11, 12, 13, 14)
+        self.assertEqual(ids(rrf_fuse(L, S, rrf_k=K, guarantee_k=3)), [11, 12, 1, 13, 14])
+
+    def test_both_replace_last_two_in_merged_order(self):
+        L, S = lex(1, 11, 12, 13, 14), sem(2, 11, 12, 13, 14)
+        self.assertEqual(ids(rrf_fuse(L, S, rrf_k=K))[:6], [11, 12, 13, 14, 1, 2])
+        # 取代第 2、3 名；1、2 依原合併順序（同分：只有詞彙 > 只有語意）；被擠出的 12、13 依原順序接在後面
+        self.assertEqual(ids(rrf_fuse(L, S, rrf_k=K, guarantee_k=3)), [11, 1, 2, 12, 13, 14])
+        self.assertEqual(ids(rrf_fuse(L, S, rrf_k=K, guarantee_k=4)), [11, 12, 1, 2, 13, 14])
+
+    def test_no_change_when_same_doc_or_already_in_top_k(self):
+        same = (lex(1, 2, 3, 4), sem(1, 3, 2, 4))                # L1 = S1
+        inside = (lex(1, 2, 3, 4, 5), sem(2, 1, 3, 4, 5))        # 兩篇都已在前 3
+        for L, S in (same, inside):
+            self.assertEqual(dump(rrf_fuse(L, S, rrf_k=K, guarantee_k=3)), dump(rrf_fuse(L, S, rrf_k=K)))
+
+    def test_semantic_top1_after_threshold(self):
+        # 語意第 1 名（3）被門檻擋下 → S1 = 下一篇通過過濾的 4
+        L, S = lex(11, 12, 13, 14), sem((3, 0.1), (4, 0.5), 11, 12, 13, 14)
+        out = ids(rrf_fuse(L, S, rrf_k=K, semantic_min_score=0.30, guarantee_k=3))
+        self.assertEqual(out, [11, 12, 4, 13, 14])
+        # S1 也可以是分數低於門檻、但兩路都有的文件（12，語意第 2 名、詞彙第 10 名）
+        L = lex(11, 21, 22, 23, 31, 32, 33, 34, 35, 12)
+        S = sem((3, 0.1), (12, 0.05), 21, 22, 23)
+        plain = ids(rrf_fuse(L, S, rrf_k=K, semantic_min_score=0.30))
+        self.assertEqual(plain[:3], [21, 22, 23])
+        out = ids(rrf_fuse(L, S, rrf_k=K, semantic_min_score=0.30, guarantee_k=3))
+        self.assertEqual(out[:3], [21, 12, 11])
+        self.assertNotIn(3, out)
+
+    def test_semantic_all_filtered_only_lexical_guaranteed(self):
+        L, S = lex(11, 21, 22, 23), sem((3, 0.1), (4, 0.2))
+        self.assertEqual(dump(rrf_fuse(L, S, rrf_k=K, semantic_min_score=0.30, guarantee_k=3)),
+                         dump(rrf_fuse(L, S, rrf_k=K, semantic_min_score=0.30)))
+
+    def test_not_applied_when_k_below_3(self):
+        L, S = lex(1, 11, 12, 13, 14), sem(2, 11, 12, 13, 14)
+        plain = dump(rrf_fuse(L, S, rrf_k=K))
+        for k in (1, 2):   # k = 2 若套用會擠掉合併第 1 名（兩路的共識）
+            self.assertEqual(dump(rrf_fuse(L, S, rrf_k=K, guarantee_k=k)), plain)
+        self.assertNotEqual(dump(rrf_fuse(L, S, rrf_k=K, guarantee_k=3)), plain)
+
+    def test_invalid_or_large_guarantee_k(self):
+        L, S = lex(1, 11, 12), sem(2, 11, 12)
+        for bad in [0, -1, True, 1.5, "3"]:
+            with self.assertRaises(ValueError):
+                rrf_fuse(L, S, rrf_k=K, guarantee_k=bad)
+        self.assertEqual(dump(rrf_fuse(L, S, rrf_k=K, guarantee_k=100)), dump(rrf_fuse(L, S, rrf_k=K)))
+
+    def test_metadata_scores_are_original_rrf(self):
+        out = rrf_fuse(lex(11, 12, 13, 14), sem(2, 11, 12, 13, 14), rrf_k=K, guarantee_k=3)
+        by = {d.metadata["docid"]: d for d in out}
+        self.assertAlmostEqual(by[2].metadata["score"], 1 / 61, places=15)
+        self.assertAlmostEqual(by[13].metadata["score"], 1 / 63 + 1 / 64, places=15)
+        self.assertIsInstance(by[2].metadata["score"], float)
+        # 名次由合併規則決定：第 3 名（保證進入）分數低於第 4 名（被擠出）
+        self.assertLess(out[2].metadata["score"], out[3].metadata["score"])
+        self.assertEqual([d.metadata["rank"] for d in out], list(range(1, len(out) + 1)))
+        self.assertEqual(len(set(ids(out))), len(out))
+        for d in out:
+            self.assertEqual(set(d.metadata), KEYS)
+
+    def test_hybrid_retriever_config_and_invoke(self):
+        base = {"rrf_k": 60, "semantic_min_score": 0.3, "k_final": 5}
+        empty = (FakeRetriever(docs=[]), FakeRetriever(docs=[]))
+        r = HybridRetriever.from_config(*empty, {"retrieval": {**base, "guarantee_top1": True}})
+        self.assertEqual(r.guarantee_k, 5)
+        r = HybridRetriever.from_config(*empty, {"retrieval": {**base, "guarantee_top1": False}})
+        self.assertIsNone(r.guarantee_k)
+        with self.assertRaises(ValueError):
+            HybridRetriever.from_config(*empty, {"retrieval": {**base, "guarantee_top1": "yes"}})
+        L, S = lex(11, 12, 13, 14), sem(2, 11, 12, 13, 14)
+        r = HybridRetriever(lexical=FakeRetriever(docs=L), semantic=FakeRetriever(docs=S),
+                            rrf_k=K, semantic_min_score=0.30, guarantee_k=3)
+        self.assertEqual(dump(r.invoke("q")),
+                         dump(rrf_fuse(L, S, rrf_k=K, semantic_min_score=0.30, guarantee_k=3)))
 
 
 if __name__ == "__main__":

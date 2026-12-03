@@ -22,6 +22,9 @@ rrf_k = 60
 # hybrid 只過濾「只出現在語意那一路、且語意分數（cosine）低於此值」的文件；兩路都有的文件不受影響。
 # 這個值依目前的 embedding 模型與前綴定出（A5 V2），更換 embedding 設定時要重新評估。
 semantic_min_score = 0.30
+# hybrid：詞彙那一路的第 1 名與語意那一路（過濾後）的最高名次文件保證進入前 k（k ≥ 3 才套用；A6）。
+# 名次由合併規則決定，score 為原始 RRF 分數，因此相鄰名次的分數可能不是遞減。
+guarantee_top1 = true
 passage_words = 300
 passage_stride = 250     # 相鄰 passage 重疊 50 字
 prompt_passage_max_words = 300
