@@ -1,2 +1,10 @@
 {"id": "t01", "type": "token", "query": "115598067", "gold_docids": [19, 15079, 30250], "answer": "The IR HW3 verification code 115598067 is registered by team member A.", "paraphrase": false}
 {"id": "t02", "type": "token", "query": "115598022", "gold_docids": [18, 15051, 30233], "answer": "The IR HW3 verification code 115598022 is registered by team member B.", "paraphrase": false}
+{"id": "f01", "type": "fact", "query": "How many minutes is the Sunset Heights condo at Flamingo Beach from the International airport at Liberia?", "gold_docids": [16], "answer": "50 minutes", "paraphrase": false}
+{"id": "f02", "type": "fact", "query": "Which Los Angeles art space was exhibiting the sketchbook artist JMR in a New York street-art themed show in early 2009?", "gold_docids": [14, 15], "answer": "Thinkspace Gallery", "paraphrase": true}
+{"id": "f03", "type": "fact", "query": "During which week did the off-road club trip to find two abandoned trains in the northern Maine forest happen?", "gold_docids": [2441], "answer": "September 20-27, 2003", "paraphrase": true}
+{"id": "f04", "type": "fact", "query": "What was the OG of bahua's fourth batch of beer, the Cinammon Stick Toaster?", "gold_docids": [14633], "answer": "1.033", "paraphrase": false}
+{"id": "f05", "type": "fact", "query": "When was the Borderlands Books 6th Anniversary Sale held?", "gold_docids": [21432], "answer": "November 8th, 2003", "paraphrase": false}
+{"id": "f06", "type": "fact", "query": "Who designed the Italian-style stepped fountain on the hillside above Oakland's lake in the 1920s?", "gold_docids": [29498], "answer": "Howard Gilkey", "paraphrase": true}
+{"id": "f07", "type": "fact", "query": "When did the Benedictine monk who heads the Brotherhood in Mandeni, South Africa, become a priest of the Knights Hospitaller?", "gold_docids": [15145, 15138], "answer": "24 October 1994", "paraphrase": true}
+{"id": "f08", "type": "fact", "query": "Which company is David Keats from?", "gold_docids": [31462], "answer": "Speciality Welds", "paraphrase": false}
