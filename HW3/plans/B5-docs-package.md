@@ -1,6 +1,6 @@
 # B5：截圖、文件與作業打包
 
-> 對應藍圖：[hybrid_rag_plan.md](file:///Users/kuan/Desktop/26FW-Information-Retrieval/HW3/plans/hybrid_rag_plan.md) §3.5（截圖/README/打包）、§4；相依：B3（`cli`）、B4（`evaluate`）、C2（全量驗收與報告段落）。
+> 對應藍圖：[hybrid_rag_plan.md](hybrid_rag_plan.md) §3.5（截圖/README/打包）、§4；相依：B3（`cli`）、B4（`evaluate`）、C2（全量驗收與報告段落）。
 
 ## 1. 範圍與目標
 - 產生作業規定之展示截圖（有 RAG vs 無 RAG 對照）。

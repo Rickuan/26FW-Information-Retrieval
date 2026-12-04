@@ -92,7 +92,7 @@ HW3/
 | A3 | A | `embed`、`vectorstore` | A2 | ✅ done | [`.done.A3-embed-vectorstore.md`](.done.A3-embed-vectorstore.md) |
 | A4 | A | `main.py`、`build.py`、fixtures | A1–A3 | ✅ done | [`.done.A4-build.md`](.done.A4-build.md) |
 | A5 | A | `lexical`、`fusion`、`retrieve`（含 RRF 規則定案） | A1–A4 | ✅ done | [`.done.A5-lexical-fusion-retrieve.md`](.done.A5-lexical-fusion-retrieve.md) |
-| A6 | A | fusion 加入每路第 1 名保證規則（依 C2 第一次分析） | A5、C2 的第一次分析 | 🔄 實作與驗證完成，待提交 | [`A6-fusion-top1-guarantee.md`](A6-fusion-top1-guarantee.md) |
+| A6 | A | fusion 加入每路第 1 名保證規則（依 C2 第一次分析） | A5、C2 的第一次分析 | ✅ done | [`.done.A6-fusion-top1-guarantee.md`](.done.A6-fusion-top1-guarantee.md) |
 | B1 | B | `llm.py`、`prompt.py`（LLM、RAG/Plain chain） | A1 | ✅ done | [`.done.B1-llm-prompt.md`](.done.B1-llm-prompt.md) |
 | B2 | B | `semantic.py` + 接通 `retrieve.py` | A3, A4, A5 | ✅ done | [`.done.B2-semantic-retrieve.md`](.done.B2-semantic-retrieve.md) |
 | B3 | B | `cli.py`（`main.py query`，`--compare`/`--show-context`/`--no-cache`） | B1, B2 | ✅ done | [`.done.B3-cli.md`](.done.B3-cli.md) |
