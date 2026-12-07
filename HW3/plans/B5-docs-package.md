@@ -27,11 +27,20 @@
 - [ ] 所有既有單元測試通過：`for f in src/rag/*.test.py; do uv run python "$f" || break; done`。
 - [ ] 壓縮檔檔名與內容符合課程繳交規定（確認是否包含全量 `HW3/index/` 與 `HW3/store/`）。
 
-## 4. 待確認事項（執行前先討論）
+## 4. 目前進度與接續指南（2026-12-06 交接）
+- **已有成功全量測試產物**（本機 `~/Downloads/20261204-1401-final/`，對應 `main` `e5f9bfa`，無需重跑）：
+  - 全量 `qwen3:8b` 正式結果：`retrieval_eval.md`（Hybrid Hit@5 0.900、fact 0.875、paraphrase 1.000、token 1.000；程式實算為 MRR@5）、`compare.md`（無 RAG 0/10 vs Hybrid 8/10）、`analysis.md`（含 `f04`/`f08` 限制分析）。
+  - 截圖已備妥 6 張（`screenshots/`：`f01`、`f02`、`f06`、`f07`、`t01`、`t02`），報告素材已合併至 `HW3/docs/report-notes.md`。
+- **接下來要做**：
+  1. 先與使用者確認 **C1（`testset.jsonl`）是否以現有 10 題定案**（若補題需重跑全量 `eval`），定案後將 `hybrid_rag_plan.md` 的 `C1`/`C2` 標記為 `✅ done`。
+  2. 確認第 5 節兩項打包規格後，依 `HW3/docs/report-notes.md` 與 `analysis.md` 撰寫 `HW3/README.md` 與一頁說明文件（補上 B 線分工與說明）。
+  3. 於乾淨環境驗證重現並完成 `.zip` 打包（產物不進 git tree）。
+
+## 5. 待確認事項（執行前先討論）
 1. **繳交壓縮檔是否附上全量 `index/` 與 `store/`**：全量 `index/` + `store/`（含 `docstore.sqlite` 458 MB、`vectorstore/` 與 `embed_ckpt/` 379 MB）體積較大；需確認繳交平台大小限制，若附則可考慮排除 `embed_ckpt/`（僅建置續跑用），若不附則 README 須寫明重建指令與約 46 分鐘耗時。
 2. **壓縮檔命名格式與一頁文件格式**：繳交前需向課程公告確認 `.zip` 檔名與一頁說明文件格式（PDF / Word / Markdown）。
 
-## 5. Checklist
-- [ ] 執行 `query --compare` 擷取 fact 題（≥ 3）與 token 題（每人 1）截圖
+## 6. Checklist
+- [x] 取得全量 `query --compare` 截圖（6 張，存於 `~/Downloads/20261204-1401-final/screenshots/`）
 - [ ] 撰寫 `HW3/README.md` 與彙整一頁說明文件
 - [ ] 於乾淨環境依 README 跑通重現流程並完成打包檢查
