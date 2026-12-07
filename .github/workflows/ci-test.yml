@@ -1,0 +1,41 @@
+name: CI - HW3 Unit Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  hw3-test:
+    name: uv sync --locked & unit tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: HW3/uv.lock
+          python-version: "3.12"
+
+      - name: Install dependencies (locked)
+        working-directory: HW3
+        run: uv sync --locked
+
+      - name: Download NLTK stopwords
+        working-directory: HW3
+        run: uv run python -c "import nltk; nltk.download('stopwords', quiet=True)"
+
+      - name: Run HW3 unit tests
+        working-directory: HW3
+        run: |
+          set -e
+          for f in src/rag/*.test.py; do
+            echo "=== Running $f ==="
+            uv run python "$f"
+          done

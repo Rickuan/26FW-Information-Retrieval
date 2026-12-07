@@ -1,0 +1,78 @@
+name: AGENTS.md Compliance Check
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  agents-check:
+    name: Check repo hygiene & AGENTS.md rules
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check forbidden artifacts in git tree
+        run: |
+          set -e
+          bad=$(git ls-files | grep -E '(^|/)(output|outputs)/|\.warc(\.gz)?$|\.sqlite$|config\.local\.toml$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Forbidden generated/local artifacts tracked in git:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Check large files (> 5 MB) in git tree
+        run: |
+          python3 - <<'EOF'
+          import os, subprocess, sys
+          files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          large = [(f, os.path.getsize(f)) for f in files if os.path.exists(f) and os.path.getsize(f) > 5 * 1024 * 1024]
+          if large:
+              for f, sz in large:
+                  print(f"::error::File exceeds 5 MB limit ({sz / 1024 / 1024:.2f} MB): {f}")
+              sys.exit(1)
+          print(f"Checked {len(files)} tracked files: no files > 5 MB.")
+          EOF
+
+      - name: Check PR title format
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+          title = os.environ["PR_TITLE"].strip()
+          pattern = r"^.+?\s*(feat|fix|doc|test|perf|refactor|chore)(\([^)]+\))?:\s+.+$"
+          if not re.match(pattern, title):
+              print(f"::error::PR title does not match '[gitmoji] type[(scope)]: title' -> {title}")
+              sys.exit(1)
+          print(f"PR title OK: {title}")
+          EOF
+
+      - name: Check planning file line limit (<= 130 lines) on PR changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'EOF'
+          import os, subprocess, sys
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "--diff-filter=AM", os.environ["BASE_SHA"], os.environ["HEAD_SHA"]],
+              text=True,
+          ).splitlines()
+          warned = False
+          for f in changed:
+              if "/plans/" in f and f.endswith(".md") and ".BLUEPRINT" not in f and os.path.exists(f):
+                  lines = sum(1 for _ in open(f, encoding="utf-8"))
+                  if lines > 130:
+                      print(f"::warning::Plan file exceeds 130-line guideline ({lines} lines): {f}")
+                      warned = True
+          if not warned:
+              print("All modified plan files are within 130 lines.")
+          EOF

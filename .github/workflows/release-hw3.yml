@@ -1,0 +1,35 @@
+name: Release - Package HW3.zip
+
+on:
+  push:
+    tags:
+      - "HW3*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. HW3-v1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-release:
+    name: Package HW3.zip & attach to Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package clean HW3.zip from git tree
+        run: |
+          git archive --format=zip --prefix=HW3/ -o HW3.zip HEAD:HW3
+          ls -lh HW3.zip
+
+      - name: Upload HW3.zip to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: HW3.zip
