@@ -1,0 +1,108 @@
+name: CI - Adaptive Unit Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "Test scope: 'all' or a specific project dir (e.g. HW3, term-project)"
+        required: false
+        default: "all"
+        type: string
+
+jobs:
+  unit-tests:
+    name: uv sync --locked & adaptive unit tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Detect target projects & run tests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          INPUT_SCOPE: ${{ github.event.inputs.scope }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          root = pathlib.Path(".").resolve()
+
+          def discover_projects() -> list[str]:
+              projects = set()
+              for p in root.rglob("*.test.py"):
+                  rel = p.relative_to(root)
+                  if ".venv" in rel.parts or len(rel.parts) < 2:
+                      continue
+                  projects.add(rel.parts[0])
+              return sorted(projects)
+
+          all_projects = discover_projects()
+          event = os.environ.get("EVENT_NAME", "")
+          scope = (os.environ.get("INPUT_SCOPE") or "").strip()
+
+          if event == "workflow_dispatch" and scope and scope != "all":
+              targets = [scope]
+          elif event == "pull_request":
+              changed = subprocess.check_output(
+                  ["git", "diff", "--name-only", os.environ["BASE_SHA"], os.environ["HEAD_SHA"]],
+                  text=True,
+              ).splitlines()
+              touched = {pathlib.Path(f).parts[0] for f in changed if f and "/" in f}
+              targets = sorted(p for p in all_projects if p in touched)
+              if not targets:
+                  print(f"No project test directories changed in PR (changed: {changed}). Skipping.")
+                  sys.exit(0)
+          else:
+              # On push to main / dispatch 'all': test projects with their own uv.lock (e.g. HW3, term-project)
+              # Legacy HW1/HW2 tests rely on local 04.warc / HW2/index not present in CI.
+              targets = [p for p in all_projects if (root / p / "uv.lock").exists()]
+
+          print(f"Target projects: {targets}")
+          synced_roots = set()
+
+          for proj in targets:
+              proj_dir = root / proj
+              uv_dir = proj_dir if (proj_dir / "uv.lock").exists() else root
+
+              if uv_dir not in synced_roots:
+                  print(f"\n=== uv sync --locked in {uv_dir.relative_to(root) or '.'} ===")
+                  subprocess.run(["uv", "sync", "--locked"], cwd=uv_dir, check=True)
+                  subprocess.run(
+                      ["uv", "run", "python", "-c",
+                       "import importlib.util, nltk; "
+                       "nltk.download('stopwords', quiet=True) if importlib.util.find_spec('nltk') else None"],
+                      cwd=uv_dir,
+                      check=True,
+                  )
+                  synced_roots.add(uv_dir)
+
+              test_files = sorted(
+                  p for p in proj_dir.rglob("*.test.py") if ".venv" not in p.parts
+              )
+              if not test_files:
+                  print(f"No *.test.py found under {proj}/")
+                  continue
+
+              for tf in test_files:
+                  rel_tf = tf.relative_to(uv_dir)
+                  print(f"--- Running {tf.relative_to(root)} ---")
+                  subprocess.run(["uv", "run", "python", str(rel_tf)], cwd=uv_dir, check=True)
+          EOF
