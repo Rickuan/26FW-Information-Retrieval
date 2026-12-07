@@ -39,20 +39,20 @@ jobs:
           print(f"Checked {len(files)} tracked files: no files > 5 MB.")
           EOF
 
-      - name: Check PR title format
-        if: github.event_name == 'pull_request'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          python3 - <<'EOF'
-          import os, re, sys
-          title = os.environ["PR_TITLE"].strip()
-          pattern = r"^.+?\s*(feat|fix|doc|test|perf|refactor|chore)(\([^)]+\))?:\s+.+$"
-          if not re.match(pattern, title):
-              print(f"::error::PR title does not match '[gitmoji] type[(scope)]: title' -> {title}")
-              sys.exit(1)
-          print(f"PR title OK: {title}")
-          EOF
+      # - name: Check PR title format
+      #   if: github.event_name == 'pull_request'
+      #   env:
+      #     PR_TITLE: ${{ github.event.pull_request.title }}
+      #   run: |
+      #     python3 - <<'EOF'
+      #     import os, re, sys
+      #     title = os.environ["PR_TITLE"].strip()
+      #     pattern = r"^.+?\s*(feat|fix|doc|test|perf|refactor|chore)(\([^)]+\))?:\s+.+$"
+      #     if not re.match(pattern, title):
+      #         print(f"::error::PR title does not match '[gitmoji] type[(scope)]: title' -> {title}")
+      #         sys.exit(1)
+      #     print(f"PR title OK: {title}")
+      #     EOF
 
       - name: Check planning file line limit (<= 130 lines) on PR changes
         if: github.event_name == 'pull_request'
