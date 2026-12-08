@@ -37,7 +37,7 @@
 
 - **Runtime / 工具**：Python ≥ 3.12、`uv`（於 `HW3/` 執行 `uv sync`）、NLTK `stopwords`、Ollama ≥ v0.11.10
 - **本地模型**：`qwen3:8b`（LLM，`disable_thinking = true`、`num_ctx = 8192`）、`embeddinggemma`（768 維 embedding，查詢時設 `num_gpu=0` 避免與 LLM 搶顯存）
-- **語料**：ClueWeb09 `04.warc` 放於 `HW3/dataset/04.warc`，執行 `tools/inject_warc.py` 生成 `04_injected.warc` 後以 `src/main.py build` 建置（或從 GitHub Release 下載預建 `index/` 與 `store/`）。
+- **語料**：ClueWeb09 `04.warc` 放於 `HW3/dataset/04.warc`，執行 `tools/inject_warc.py` 生成 `04_injected.warc` 後以 `src/main.py build` 建置（或從 [GitHub Release (HW3)](https://github.com/Rickuan/26FW-Information-Retrieval/releases/tag/HW3) 下載預建 `index/` 與 `store/`）。
 
 ---
 
@@ -45,6 +45,6 @@
 
 | 學號 | 負責線別 | 主要負責項目 |
 |---|---|---|
-| **115598067** | A 線（建置與檢索核心） | `hwlib` 移植、`config.py`、`hw_bridge.py`、`inject_warc.py`、`docstore.py`、`passages.py`、`embed.py`、`vectorstore.py`、`build.py`、`main.py`、`lexical.py`、`fusion.py`、`retrieve.py`（含每路第 1 名保證） |
-| **115598022** | B 線（查詢、評估與交付） | `llm.py`、`prompt.py`、`semantic.py`、`cli.py`（`query` 與 `--compare`）、`evaluate.py`（`eval` 與 `compare.md`/`retrieval_eval.md`）、`README.md`、`REPORT.md`、展示截圖與作業打包 |
+| **115598067** 施宥丞 | A 線（建置與檢索核心） | `hwlib` 移植、`config.py`、`hw_bridge.py`、`inject_warc.py`、`docstore.py`、`passages.py`、`embed.py`、`vectorstore.py`、`build.py`、`main.py`、`lexical.py`、`fusion.py`、`retrieve.py`（含每路第 1 名保證） |
+| **115598022** 顏睿寬 | B 線（查詢、評估與交付） | `llm.py`、`prompt.py`、`semantic.py`、`cli.py`（`query` 與 `--compare`）、`evaluate.py`（`eval` 與 `compare.md`/`retrieval_eval.md`）、`README.md`、`REPORT.md`、展示截圖與作業打包 |
 | **共同負責** | C 線（整合與實驗） | `eval/testset.jsonl` 建置、全量 `eval` 調參與誤差分析、乾淨環境重現驗證 |

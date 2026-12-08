@@ -10,7 +10,7 @@
 > 1. **115598067（A 線）**：`hwlib` 移植與設定契約 (`config.py`, `hw_bridge.py`, `inject_warc.py`)、文件與段落儲存 (`docstore.py`, `passages.py`)、向量化與索引建置 (`embed.py`, `vectorstore.py`, `build.py`, `main.py`)、詞彙檢索與混合合併 (`lexical.py`, `fusion.py`, `retrieve.py`，含 A6 每路第 1 名保證)
 > 2. **115598022（B 線）**：LLM 與提示詞管線 (`llm.py`, `prompt.py`)、語意檢索串接 (`semantic.py`)、查詢 CLI (`cli.py`)、自動化評估與分析 (`evaluate.py`)、系統文件 (`README.md`, `REPORT.md`) 與展示打包
 > 3. **共同負責**：`eval/testset.jsonl` 測試集建置、全量參數調校與實驗分析、乾淨環境重現驗證
-> 4. **GitHub Repo**: https://github.com/Rickuan/26FW-Information-Retrieval （全量預建 `index/` 與 `store/` 可至 Release 附件下載）
+> 4. **GitHub Repo**: https://github.com/Rickuan/26FW-Information-Retrieval （全量預建 `index/` 與 `store/` 可至 [GitHub Release (HW3)](https://github.com/Rickuan/26FW-Information-Retrieval/releases/tag/HW3) 下載）
 
 ---
 
@@ -64,7 +64,7 @@ query
 
 ### 3.2 建置索引與向量庫
 
-> 若已從 GitHub Release 下載預建的 `HW3/index/` 與 `HW3/store/`，解壓至 `HW3/` 後即可直接查詢，無需重新建置。
+> 若已從 [GitHub Release (HW3)](https://github.com/Rickuan/26FW-Information-Retrieval/releases/tag/HW3) 下載預建的 `HW3/index/` 與 `HW3/store/`，解壓至 `HW3/` 後即可直接查詢，無需重新建置。
 
 `main.py build` 依序執行 `index` → `norms` → `docstore` → `embed` → `vectorstore`：
 
