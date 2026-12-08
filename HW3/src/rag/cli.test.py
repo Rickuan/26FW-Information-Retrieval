@@ -106,6 +106,43 @@ class CliTest(unittest.TestCase):
         self.assertIn("=== Answer (mode: none) ===", out)
         self.assertIn("=== Answer (mode: hybrid) ===", out)
 
+    def test_interactive_argument_validation(self) -> None:
+        rc_missing, _, err_missing = self._run_cli([])
+        self.assertEqual(rc_missing, 2)
+        self.assertIn("query", err_missing)
+
+        rc_both, _, err_both = self._run_cli(["hello", "--interactive"])
+        self.assertEqual(rc_both, 2)
+        self.assertIn("--interactive", err_both)
+
+    def test_interactive_early_fail_on_build_not_done(self) -> None:
+        with patch("rag.cli.require_build_done", side_effect=BuildNotDoneError("not built")), \
+             patch("builtins.input", side_effect=AssertionError("should not prompt")):
+            rc, out, err = self._run_cli(["--interactive"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("前置檢查失敗", err)
+
+    def test_interactive_repl_multi_turn_and_error_isolation(self) -> None:
+        plain_chain = MagicMock()
+        plain_chain.invoke.side_effect = ["first answer", ValueError("ollama down"), "third answer"]
+        with patch("rag.cli.build_plain_chain", return_value=plain_chain), \
+             patch("builtins.input", side_effect=["   ", "q1", "q2", "q3", "EXIT"]):
+            rc, out, err = self._run_cli(["--interactive", "--mode", "none"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(plain_chain.invoke.call_count, 3)
+        self.assertIn("first answer", out)
+        self.assertIn("third answer", out)
+        self.assertIn("執行錯誤", err)
+        self.assertIn("離開互動模式", err)
+
+    def test_interactive_exits_on_eof(self) -> None:
+        with patch("rag.cli.require_build_done", return_value={"status": "done"}), \
+             patch("builtins.input", side_effect=EOFError):
+            rc, _, err = self._run_cli(["--interactive"])
+        self.assertEqual(rc, 0)
+        self.assertIn("離開互動模式", err)
+
 
 if __name__ == "__main__":
     unittest.main()

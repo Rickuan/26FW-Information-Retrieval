@@ -97,9 +97,9 @@ HW3/
 | B2 | B | `semantic.py` + 接通 `retrieve.py` | A3, A4, A5 | ✅ done | [`.done.B2-semantic-retrieve.md`](.done.B2-semantic-retrieve.md) |
 | B3 | B | `cli.py`（`main.py query`，`--compare`/`--show-context`/`--no-cache`） | B1, B2 | ✅ done | [`.done.B3-cli.md`](.done.B3-cli.md) |
 | B4 | B | `evaluate.py`（`main.py eval`、`compare.md`、`retrieval_eval.md`） | B1, B2 | ✅ done | [`.done.B4-evaluate.md`](.done.B4-evaluate.md) |
-| B5 | B | 截圖、`README.md`、一頁說明彙整與打包 | B3, B4, C2 | ⏳ todo | [`B5-docs-package.md`](B5-docs-package.md) |
-| C1 | **共同** | `eval/testset.jsonl`（每人 5–8 題 fact 題含 ≥ 2 題 paraphrase） | A1 | 進行中（A 完成 8 題，B 待補） | — |
-| C2 | **共同** | 全量 `eval` 調參（`semantic_min_score`、`k_each`/`k_final`）、各自報告段落、乾淨 clone 重現 | B4, C1 | ⏳ todo | — |
+| B5 | B | 截圖、`README.md`、一頁說明彙整與打包 | B3, B4, C2 | ✅ done | [`.done.B5-docs-package.md`](.done.B5-docs-package.md) |
+| C1 | **共同** | `eval/testset.jsonl`（8 題 fact 含 4 題 paraphrase + 2 題 token，共 10 題定案） | A1 | ✅ done | — |
+| C2 | **共同** | 全量 `eval` 調參（`20261204-1401-final`）、報告素材（`eval/report-notes.md`）、乾淨 clone 重現 | B4, C1 | ✅ done | — |
 
 ---
 

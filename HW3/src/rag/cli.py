@@ -16,9 +16,17 @@ HELP = "查詢並以 LLM 生成回答（支援 none / lexical / semantic / hybri
 _COMPARE_SEP = "\n" + "=" * 60 + "\n"
 
 
+_EXIT_COMMANDS = frozenset({"exit", "quit", ":q"})
+
+
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     """註冊 `query` 子指令參數。"""
-    parser.add_argument("query", help="要查詢的問題或關鍵字")
+    parser.add_argument("query", nargs="?", default=None, help="要查詢的問題或關鍵字")
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="啟動互動式查詢模式（輸入 exit / quit / :q 或 Ctrl-D 結束）",
+    )
     parser.add_argument(
         "--mode",
         choices=("none", "lexical", "semantic", "hybrid"),
@@ -104,6 +112,93 @@ def _run_rag(
     print(f"[cli] mode={mode} retrieve={t_ret:.3f}s llm={t_llm:.2f}s docs={len(docs)}", file=sys.stderr)
 
 
+def _require_build() -> None:
+    """確認索引與向量庫已完成建置。"""
+    cfg = get_config()
+    p = paths(bool(cfg["runtime"]["use_fixtures"]), cfg)
+    require_build_done(p["build_meta"])
+
+
+def _execute_query(
+    question: str,
+    *,
+    mode: str,
+    k: int | None,
+    compare: bool,
+    show_context: bool,
+    use_cache: bool,
+) -> None:
+    """執行單題查詢（支援 --compare 與單一模式）。"""
+    if compare:
+        _run_plain(question, use_cache=use_cache)
+        print(_COMPARE_SEP)
+        _run_rag(
+            question,
+            mode="hybrid",
+            k=k,
+            show_context=show_context,
+            use_cache=use_cache,
+        )
+        return
+    if mode == "none":
+        _run_plain(question, use_cache=use_cache)
+    else:
+        _run_rag(
+            question,
+            mode=mode,
+            k=k,
+            show_context=show_context,
+            use_cache=use_cache,
+        )
+
+
+def _run_interactive(
+    *,
+    mode: str,
+    k: int | None,
+    compare: bool,
+    show_context: bool,
+    use_cache: bool,
+) -> int:
+    """啟動多輪互動查詢 REPL，單輪查詢錯誤不中斷整個 session。"""
+    label = "compare" if compare else mode
+    print(
+        f"[cli] interactive mode={label}（輸入 exit / quit / :q 或 Ctrl-D 結束）",
+        file=sys.stderr,
+    )
+    while True:
+        try:
+            raw = input("Query> ")
+        except (EOFError, KeyboardInterrupt):
+            print("\n[cli] 離開互動模式。", file=sys.stderr)
+            return 0
+        question = raw.strip()
+        if not question:
+            continue
+        if question.lower() in _EXIT_COMMANDS:
+            print("[cli] 離開互動模式。", file=sys.stderr)
+            return 0
+        try:
+            _execute_query(
+                question,
+                mode=mode,
+                k=k,
+                compare=compare,
+                show_context=show_context,
+                use_cache=use_cache,
+            )
+        except (ConfigError, BuildNotDoneError, EmbedMismatchError) as e:
+            print(f"前置檢查失敗：{e}", file=sys.stderr)
+            return 1
+        except ValueError as e:
+            print(f"執行錯誤（請確認 Ollama 服務與模型狀態）：{e}", file=sys.stderr)
+        except Exception as e:
+            print(
+                f"查詢失敗：系統或資料狀態異常（{type(e).__name__}），請確認建置產物與設定後重試。",
+                file=sys.stderr,
+            )
+
+
 def run(args: argparse.Namespace) -> int:
     """執行 `query` 子指令並回傳 exit code。"""
     if args.compare and args.mode is not None:
@@ -112,41 +207,45 @@ def run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    if not args.query.strip():
-        print("參數錯誤：query 不可為空字串。", file=sys.stderr)
+    if args.interactive and args.query is not None:
+        print(
+            "參數錯誤：--interactive 與位置參數 query 不可同時使用。",
+            file=sys.stderr,
+        )
+        return 2
+    if not args.interactive and (args.query is None or not args.query.strip()):
+        print("參數錯誤：query 不可為空字串（或改用 --interactive）。", file=sys.stderr)
         return 2
     if args.k is not None and args.k < 1:
         print(f"參數錯誤：--k 必須為 ≥ 1 的整數，實際為 {args.k}。", file=sys.stderr)
         return 2
 
+    mode = args.mode or "hybrid"
+    compare = bool(args.compare)
+    show_context = bool(args.show_context)
     use_cache = not bool(args.no_cache)
     try:
-        if args.compare:
-            cfg = get_config()
-            p = paths(bool(cfg["runtime"]["use_fixtures"]), cfg)
-            require_build_done(p["build_meta"])
-            _run_plain(args.query, use_cache=use_cache)
-            print(_COMPARE_SEP)
-            _run_rag(
-                args.query,
-                mode="hybrid",
-                k=args.k,
-                show_context=bool(args.show_context),
-                use_cache=use_cache,
-            )
-            return 0
-
-        mode = args.mode or "hybrid"
-        if mode == "none":
-            _run_plain(args.query, use_cache=use_cache)
-        else:
-            _run_rag(
-                args.query,
+        if args.interactive:
+            if compare or mode != "none":
+                _require_build()
+            return _run_interactive(
                 mode=mode,
                 k=args.k,
-                show_context=bool(args.show_context),
+                compare=compare,
+                show_context=show_context,
                 use_cache=use_cache,
             )
+
+        if compare:
+            _require_build()
+        _execute_query(
+            args.query,
+            mode=mode,
+            k=args.k,
+            compare=compare,
+            show_context=show_context,
+            use_cache=use_cache,
+        )
         return 0
     except (ConfigError, BuildNotDoneError, EmbedMismatchError) as e:
         print(f"前置檢查失敗：{e}", file=sys.stderr)
