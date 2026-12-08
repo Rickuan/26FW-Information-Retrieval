@@ -130,3 +130,41 @@ uv run python src/main.py eval
 cd HW3
 for f in src/rag/*.test.py; do uv run python "$f" || break; done
 ```
+
+---
+
+## 7. 查詢對照展示（`--compare`）
+
+使用 `uv run python src/main.py query "<question>" --compare` 產生之無 RAG 與 Hybrid RAG 並列輸出截圖（測試題目來自 [eval/testset.jsonl](eval/testset.jsonl)）：
+
+| 截圖 | 題號 / 類型 | 展示重點（Denote） |
+|---|---|---|
+| `t01-compare.png` | `t01` / Token（`115598067`） | 無 RAG 誤判為純數字；Hybrid 透過詞彙精確命中並由語意門檻（0.30）擋除雜訊 |
+| `t02-compare.png` | `t02` / Token（`115598022`） | 同上，驗證成員 B 學號注入句可正確檢索與引用 |
+| `f01-compare.png` | `f01` / Fact（字面） | 無 RAG 捏造時間；Hybrid 檢索並正確回答 `50 minutes` 且附 TREC ID |
+| `f02-compare.png` | `f02` / Fact（Paraphrase） | 問句改寫後仍命中 `Thinkspace Gallery` |
+| `f06-compare.png` | `f06` / Fact（Paraphrase） | 問句未出現人名，語意路命中並回答 `Howard Gilkey` |
+| `f07-compare.png` | `f07` / Fact（Paraphrase） | **每路第 1 名保證**實例：語意第 1 名原被同站多頁擠出前 5，啟用後成功救回並答對 `24 October 1994` |
+
+### `t01`：學號驗證句與語意雜訊過濾
+![t01 compare](docs/images/t01-compare.png)
+
+### `f07`：Paraphrase 與每路第 1 名保證
+![f07 compare](docs/images/f07-compare.png)
+
+<details>
+<summary>展開其餘對照截圖（t02 / f01 / f02 / f06）</summary>
+
+#### `t02`：學號 `115598022`
+![t02 compare](docs/images/t02-compare.png)
+
+#### `f01`：Fact 字面問答
+![f01 compare](docs/images/f01-compare.png)
+
+#### `f02`：Fact Paraphrase
+![f02 compare](docs/images/f02-compare.png)
+
+#### `f06`：Fact Paraphrase
+![f06 compare](docs/images/f06-compare.png)
+
+</details>
