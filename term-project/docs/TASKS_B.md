@@ -15,7 +15,7 @@
 | T05-07 | LLM-QE runner（擴展檔 → composer → `search`）+ 擴展品質人工抽樣 | T05-03、T05-04、T00-04（A） | 在 stub 上產出 `*__llm_v1__*` run，J1 後在真索引上產出；`docs/qe_sample_review.md` 抽查 20 筆：幻覺、洩漏（複述商品名）、離題 |
 | T05-08 | 不走快取的 LLM 呼叫介面（demo 用）：即時生成 → 後處理 → 寫入 demo 快取 | T05-01、T05-03 | Mock client 測試：只寫入 `output/cache/llm_demo/`，正式快取未被寫入；評估路徑讀取 demo 快取時拋錯 |
 | T06-01 | 等級映射與二元門檻決策：填寫 `config.toml` 的 `[eval]` 區段並記錄理由 | T00-01（A） | 決策寫入 DECISIONS（D-23）；T01-03（A）的 fixture 測試以此 config 通過 |
-| T06-02 | 評估包裝（nDCG@10、Recall@100、MAP；aggregate 與 per-query CSV）+ judged@k | T00-04（A） | fixture 手算預期值（依 CONTRACTS §7）加入 fixture 並吻合；輸出符合 CONTRACTS §2；MAP 深度依 D-24 |
+| T06-02 | 評估包裝（nDCG@10、Recall@100、MAP；aggregate 與 per-query CSV）+ judged@k | T00-04（A） | nDCG@10、Recall@100、MAP 以 ranx 在 fixture 上算出的值為參考答案（依 CONTRACTS §7），不必手算，存入 fixture 並吻合（誤差 ≤ 1e-6）；ranx 未提供的 judged@k 以極小手算案例驗證；輸出符合 CONTRACTS §2；MAP 深度依 D-24 |
 | T06-03 | 顯著性檢定包裝（paired test + 多重比較校正選項） | T06-02 | 對 fixture 與假 run 有可預期結果；方法依 D-26 |
 | T06-04 | 結果彙整（runs → `metrics.csv` + Markdown 表） | T06-02 | 新增 run 自動出現在表中 |
 | T07-01 | Per-query Δ 表（對 BM25 baseline）+ 贏/輸/平統計圖（長條 + baseline-vs-method 散點） | T06-02 | fixture 上 win/loss/tie 計數正確；ε 依 D-27 由 config 提供；圖含 n 與 ε 註記 |

@@ -1,0 +1,11 @@
+{
+  "_note": "Mock LLM client 的固定回應（CONTRACTS §7）：query 文字 → 原始輸出。llm__fixture.jsonl 的 raw 與此相同。",
+  "model": "mock",
+  "prompt_ver": "v1",
+  "responses": {
+    "red sofa": "crimson couch, red loveseat, velvet sofa, scarlet settee",
+    "tv stand": "tv console, media stand, entertainment center, television cabinet",
+    "accent pillow": "throw pillow, decorative cushion, accent cushion",
+    "wall clock": "wall clock, hanging clock, analog clock, decorative clock"
+  }
+}

@@ -10,16 +10,16 @@
 | D-01 | 專案範圍 | 必做全部完成；加分依 [OVERVIEW](OVERVIEW.md) 的優先順序挑選 | 共同 | ✅ | 全部 |
 | D-02 | 分工與 review 流程 | 依三個 TASKS 檔與 [CONTRACTS §8](CONTRACTS.md#8-ab-交接表與接合點)；`src/` 每個檔案唯一負責人（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)）；PR 由另一位成員 review | 共同 | ✅ | 全部 |
 | D-03 | 測試框架、位置、命名與匯入方式 | 見 [CONTRACTS §1.2](CONTRACTS.md#12-測試規則) | 共同 | ✅ | 全部 |
-| D-04 | 目錄結構、設定檔、入口與輸出目錄 | 以 HW3 為範本：程式只放 `src/`（入口 `src/main.py` + 平放的 `src/qe_ir/`）；無 Makefile、`scripts/`、`notebooks/`、`tests/`；`config.toml`（含實驗網格 `[[experiments]]`）+ 不進版控的 `config.local.toml`（範例檔 `config.local.toml.example`）；fixture 放 `fixtures/`；原始資料放 `data/raw/`，衍生產物放 `output/`（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)） | 共同 | ✅ | T00-01 |
+| D-04 | 目錄結構、設定檔、入口與輸出目錄 | 以 HW3 為範本：程式只放 `src/`（入口 `src/main.py` + 平放的 `src/qe_ir/`）；無 Makefile、`scripts/`、`notebooks/`、`tests/`；`config.toml`（含實驗網格 `[[experiments]]`）+ 不進版控的 `config.local.toml`（範例檔 `config.local.toml.example`）；fixture 放 `fixtures/`；原始資料放 `dataset/raw/`（手動下載），衍生產物放 `output/`（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)） | 共同 | ✅ | T00-01 |
 | D-05 | 交接產物（`output/expansions/`、`output/cache/llm/`）的版控與交接方式 | 建議兩目錄進版控（估計必做約 4–5 MB），其餘 `output/` 仍 ignore；備案為 GitHub Release 附件。與根目錄 `AGENTS.md` §7.2 衝突，需確認例外。`output/cache/llm_demo/` 一律不進版控（[CONTRACTS §1.1](CONTRACTS.md#11-交接產物的版控)） | 共同 | ⚠️ 待共同確認 | T00-01、T03-01、T08-02 |
 | D-06 | 運算資源（RAM、磁碟）、Python 版本 | 假設僅 CPU；Python 依 repo 設定 | 共同 | ⏳ | T04-04 |
 | D-07 | 報告語言、格式與交付規範 | 依課程規定 | 共同 | ⏳ | T08-01、T08-04 |
-| D-08 | 資料授權與引用（WANDS） | 開工前確認 LICENSE 條款並記錄於 [DATA.md](DATA.md) | A | ⏳ | T01-01 |
+| D-08 | 資料授權與引用（WANDS） | MIT License；來源 commit、引用格式記錄於 [DATA.md](DATA.md) | A | ✅ | T01-01 |
 | D-09 | 文件欄位組成 | 分欄位 name、class、category（保留 `/` 分層）、description、features，外加串接欄位 `contents`（依 T01-01 確認欄位存在） | A | ✅ | T01-02 |
 | D-10 | `analyze()` 細節（tokenizer、stemmer、停用詞、大小寫、`/` 與 `:` 的處理） | 延續 HW1/HW2 的作法為起點 | A | ⏳ | T02-01 |
 | D-11 | BM25 的 k1、b | k1=1.2、b=0.75（[CONTRACTS §6](CONTRACTS.md#6-排序模型定義)） | 共同 | ✅ | T00-02、T02-03、T02-06 |
 | D-12 | 欄位權重 | name 3、class 2、category 2、features 1、description 1（[CONTRACTS §6](CONTRACTS.md#6-排序模型定義)） | 共同 | ✅ | T00-02、T02-04 |
-| D-13 | BM25F 兩種變體的定義 | 依 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)，b_f = b；idf 公式與統計來源由 A 於 T02-03 補上 | A | ✅（定義）／⏳（idf 細節） | T02-03、T02-04 |
+| D-13 | BM25F 兩種變體的定義；idf；VSM 權重方案 | 依 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)，b_f = b；BM25 類 idf = ln(1 + (N − df + 0.5)/(df + 0.5))，df 與 N 取自 contents；VSM 為文件端 ltc、query 端乘 idf（見決策紀錄 2026-12-11） | A | ✅ | T00-03、T02-03、T02-04 |
 | D-14 | Pyserini／Java 的用途與安裝 | 只用於 BM25 驗證與選配的 RM3 交叉驗證；可否安裝由 T00-01 的環境檢查確認 | A | ✅（用途）／⏳（安裝） | T02-06 |
 | D-15 | Pyserini 比對的門檻 | 指標見 [CONTRACTS §9](CONTRACTS.md#9-技術注意事項)；門檻由 A 於 T02-06 前定案 | A | ⏳ | T02-06、T02-07 |
 | D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分、固定 seed | A | ⏳ | T04-06 |
@@ -58,3 +58,8 @@
 | 2026-12-10 | D-04 | （修訂）程式只放 `src/`：`src/cli.py` + 平放的 `src/qe_ir/`（約 20 個模組）；刪除 Makefile、`scripts/`、`notebooks/`、`tests/`、`configs/`；改用根目錄 `config.yaml` + `experiments.yaml`；prompt 放 `src/prompts/`，模板放 `src/templates/` | 共同 | 依團隊慣例；HW1～HW3 皆無 Makefile |
 | 2026-12-10 | D-02 | （補充）`src/` 每個檔案唯一負責人，兩人不修改同一個檔案；`cli.py` 歸 A，B 的子命令由 B 以 PR 新增註冊列 | 共同 | 避免兩人同時修改同一檔案造成衝突 |
 | 2026-12-10 | D-04 | （修訂）設定檔改用 `config.toml` + `config.local.toml.example`（`config.local.toml` 不進版控，放 API key 與本機路徑），實驗網格為 `config.toml` 的 `[[experiments]]`；fixture 移到 `term-project/fixtures/`；入口 `src/cli.py` 改名為 `src/main.py` | 共同 | 比照 HW3 |
+| 2026-12-11 | D-04 | （修訂）WANDS 原始資料改為手動下載至 `dataset/raw/`（同目錄另有官方 `LICENSE`、`read_dataset.ipynb`；整個 `dataset/` gitignored），取代 `data/raw/wands/`；T01-01 刪除 `data download` 子命令，改為在 DATA.md 記錄來源 URL 與 commit hash | A | 資料只需取得一次，手動下載較簡單；記錄 commit hash 即可重現 |
+| 2026-12-11 | D-03 | （補充）測試的參考答案改用 stub：T00-03 的 stub 直接照 CONTRACTS §6 公式以迴圈計算，作為 VSM、BM25、BM25F-a、BM25F-b 的參考實作；T00-02 只提供 fixture 資料與 2～3 個極小手算案例驗證 stub；正式引擎在 fixture 上須與 stub 一致（誤差 ≤ 1e-6），BM25 另在真實資料上與 Pyserini 比對，`explain()` 加總檢查保留；B 的評估指標以 ranx 為參考答案（CONTRACTS §7） | A（TASKS_B 的改動待 B 確認） | 全部手算成本高且易錯；暴力法 stub 易讀、易審，以小案例確認公式後即可為任意 fixture 產生參考值 |
+| 2026-12-11 | D-08 | WANDS 為 MIT License（`Copyright (c) 2021 ecir2022`）；使用 commit `3b74dcf`；引用 ECIR 2022 論文（[DATA.md](DATA.md)） | A | T01-01 探查 `dataset/LICENSE`，與 GitHub 偵測的 SPDX 一致 |
+| 2026-12-11 | D-13 | （補充）BM25、BM25F-a、BM25F-b 共用 idf(t) = ln(1 + (N − df + 0.5) / (df + 0.5))（Lucene 版）；df 與 N 一律取自串接欄位 contents。**於任何實驗結果產生前固定**；T00-03 的 stub 即依此實作 | A | idf 恆為正；與 Pyserini／Lucene 相同，有利於 T02-06 的 D-15 比對；BM25F 的標準做法是共用文件層級的 idf，三個模型的差異只來自 tf 與長度正規化 |
+| 2026-12-11 | D-13 | （補充，VSM 權重方案，原訂 T02-04 記錄）term_score(t, d) = idf(t) · (1 + log10 tf) · idf(t) / ‖d‖，idf = log10(N/df)（df 取自 contents），‖d‖ 為文件 ltc 向量長度；query 權重 w_t 由呼叫端提供（`search_text` 為原始 tf），不做 query 長度正規化 | A | 延續 HW2 的 ltc 文件權重，同時符合 CONTRACTS §5 的線性形式 Σ w_t · term_score；query 長度正規化不影響排序 |

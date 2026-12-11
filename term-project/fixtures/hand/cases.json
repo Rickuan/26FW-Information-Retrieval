@@ -1,0 +1,13 @@
+{
+  "_note": "手算過程見 fixtures/README.md「極小手算案例」。語料為 hand/corpus.jsonl，以空白斷詞（str.split），k1=1.2、b=0.75、欄位權重 name 3 / class 2 / category 2 / features 1 / description 1。",
+  "cases": [
+    {"id": "A", "model": "bm25", "query": {"red": 1}, "docid": "h1",
+     "formula": "ln(2) * 52/37", "expected": 0.9741527943004636},
+    {"id": "B1", "model": "bm25f_a", "query": {"red": 1}, "docid": "h1",
+     "formula": "ln(2) * 25/33.4", "expected": 0.5188227399400789},
+    {"id": "B2", "model": "bm25f_b", "query": {"red": 1}, "docid": "h1",
+     "formula": "ln(2) * 115/31", "expected": 2.5713524440127005},
+    {"id": "C", "model": "vsm", "query": {"red": 1}, "docid": "h1",
+     "formula": "log10(2) * (1 + log10(2)) / sqrt((1 + log10(2))^2 + 3)", "expected": 0.18079509996340987}
+  ]
+}

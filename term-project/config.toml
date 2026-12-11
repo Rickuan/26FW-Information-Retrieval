@@ -1,0 +1,56 @@
+# 共用設定（進版控）；CONTRACTS §1、§11。
+# 各區段由使用該區段的模組負責人維護：[eval] 歸成員 B（T06-01），[[experiments]] 歸成員 A。
+# 路徑一律相對於 term-project/。本機覆寫請複製 config.local.toml.example。
+# 新增必要鍵時，同步登記於 src/qe_ir/config.py 的 SCHEMA。
+
+[data]
+dataset = "wands"
+raw_dir = "dataset/raw"                 # 手動下載，見 docs/DATA.md
+license_file = "dataset/LICENSE"
+processed_dir = "output/processed/wands"
+
+[analyze]                               # 本區段的 hash 即 analyzer_ver（T02-01）
+stemming = true                         # 細節依 D-10（⏳）
+
+[index]
+dir = "output/indexes"
+
+[rank]                                  # CONTRACTS §6；於任何實驗結果產生前固定（D-11、D-12）
+k1 = 1.2
+b = 0.75
+
+[rank.field_weights]                    # 僅 bm25f_* 使用
+name = 3
+class = 2
+category = 2
+features = 1
+description = 1
+
+[qe]
+expansion_dir = "output/expansions"
+# lambda_rocchio / lambda_rm3 / lambda_llm：⚠️ 待 B 定值（D-19～D-21）
+
+[eval]                                  # 成員 B 維護（T06-01）；目前為 CONTRACTS §10 預設值，⚠️ 待 B 確認（D-23）
+grade_map = { Exact = 2, Partial = 1, Irrelevant = 0 }
+binary_threshold = 1
+
+[demo]                                  # Web demo（T03-01）；框架依 D-29（⏳）
+
+[env]                                   # `env` 子命令：低於門檻時 WARN（只是提醒，不擋流程）
+ram_warn_gb = 8.0
+disk_warn_gb = 5.0
+
+[paths]
+fixtures_dir = "fixtures"
+output_dir = "output"
+runs_dir = "output/runs"
+
+[output]
+depth = 1000
+seed = 42
+
+# 實驗網格（T04-03 讀取，成員 A 維護）
+[[experiments]]
+run_name = "wands__bm25__none__base"
+model = "bm25"
+qe = "none"

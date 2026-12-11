@@ -1,0 +1,10 @@
+# 本機覆寫範例：複製成 config.local.toml 後修改（config.local.toml 不進版控）。
+# 逐鍵覆寫 config.toml：表格遞迴合併，其他值（含陣列）整個取代。
+# API key 只放環境變數，或放在本檔（本檔不進版控）；不得寫入 config.toml 或程式碼。
+
+[llm]
+api_key_env = "LLM_API_KEY"   # 讀取 API key 的環境變數名稱（D-17）
+
+# 本機路徑覆寫範例：資料放在別處時
+# [data]
+# raw_dir = "/path/to/WANDS/dataset"

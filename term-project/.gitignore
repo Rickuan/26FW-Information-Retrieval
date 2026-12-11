@@ -1,0 +1,13 @@
+# term-project 專屬規則（根目錄 .gitignore 已忽略 dataset/、output/、.venv 等，此處不重複修改）
+
+# 衍生產物：D-05 定案前 output/ 全部忽略（CONTRACTS §1.1）
+output/
+# demo 即時 LLM 快取：不論 D-05 結果都不進版控（CONTRACTS §1.1、§9-7）。
+# 若 D-05 採方案 (a) 而對 output/ 開例外，本行必須保留。
+output/cache/llm_demo/
+
+# 本機設定（API key、本機路徑）
+config.local.toml
+
+# 虛擬環境
+.venv/

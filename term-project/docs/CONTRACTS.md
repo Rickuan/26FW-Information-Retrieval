@@ -12,9 +12,11 @@ term-project/
 ├── pyproject.toml  uv.lock          # 只列依賴（分組：core / verify / llm / web / dev）；不做套件安裝
 ├── config.toml                      # 共用設定（進版控）：[data] [analyze] [index] [rank] [qe] [eval] [demo] [paths] 與實驗網格 [[experiments]]
 ├── config.local.toml.example        # 本機覆寫範例；複製成 config.local.toml（不進版控）放 API key 與本機路徑
-├── fixtures/                        # §7 的 fixture 資料（含 README.md 手算說明）
+├── fixtures/                        # §7 的 fixture 資料（含 README.md：資料說明與極小手算案例）
 ├── plans/                           # 依根目錄 AGENTS.md §2
-├── data/raw/wands/                  # 原始資料；gitignored
+├── dataset/                         # WANDS 原始資料，手動下載（DATA.md）；整個目錄 gitignored
+│   ├── raw/                         # product.csv query.csv label.csv
+│   └── LICENSE  read_dataset.ipynb
 ├── output/                          # 一切衍生產物；預設 gitignored（例外待 D-05，見 §1.1）
 │   ├── processed/wands/             # corpus.jsonl queries.tsv qrels.tsv
 │   ├── indexes/
@@ -40,9 +42,9 @@ term-project/
 | `src/qe_ir/env.py` | A | `env` 子命令：環境檢查（Python、RAM、磁碟；verify 分組下檢查 Java 與 pyserini） | T00-01 |
 | `src/qe_ir/testing.py` | A | 測試 helper；提供 `fixtures/` 路徑 | T00-02 |
 | `src/qe_ir/api.py` | A | §5 介面的唯一入口 | T00-03、T02-05 |
-| `src/qe_ir/stub.py` | A | fixture 上的暴力法 stub 引擎 | T00-03 |
+| `src/qe_ir/stub.py` | A | fixture 上的暴力法 stub 引擎；直接照 §6 公式以迴圈計算，作為 VSM、BM25、BM25F-a、BM25F-b 的參考實作 | T00-03 |
 | `src/qe_ir/runs.py` | A | TREC run 讀寫、run meta、實驗登錄表、實驗網格執行器 | T00-04、T04-02、T04-03 |
-| `src/qe_ir/data.py` | A | `data` 子命令：WANDS 下載、corpus／queries／qrels writer、驗證器、資料統計圖 | T01-01～T01-04 |
+| `src/qe_ir/data.py` | A | `data` 子命令：schema 探查、corpus／queries／qrels writer、驗證器、資料統計圖（原始資料手動下載，見 DATA.md） | T01-01～T01-04 |
 | `src/qe_ir/analyze.py` | A | `analyze()` 與 `analyzer_ver` | T02-01 |
 | `src/qe_ir/index.py` | A | 分欄位與串接 inverted index、forward index、collection 統計、序列化 | T02-02 |
 | `src/qe_ir/rank.py` | A | VSM、BM25、BM25F-a、BM25F-b、`search`、`search_text`、`explain` | T02-03～T02-05 |
@@ -57,7 +59,7 @@ term-project/
 | `src/qe_ir/analysis.py` | B | per-query Δ、query 特徵、分組、案例研究、擴展詞命中率、oracle、選擇性擴展 | T07-01～T07-03、T07-05～T07-07 |
 | `src/qe_ir/plots.py` | B | `figures` 子命令：分析圖表 | T07-01、T07-04 |
 
-非程式檔的負責人：`fixtures/` 由 A 建立，B 只新增自己的手算預期值檔（T06-02）與假 expansion／run 檔；`src/prompts/` 歸 B；`src/templates/` 歸 A；`config.toml` 的各區段由使用該區段的模組負責人維護（`[eval]` 歸 B，T06-01；`[[experiments]]` 歸 A）；`config.local.toml` 由各成員自行維護、不進版控。
+非程式檔的負責人：`fixtures/` 由 A 建立，B 只新增自己的評估參考值檔（ranx 產生，T06-02）與假 expansion／run 檔；`src/prompts/` 歸 B；`src/templates/` 歸 A；`config.toml` 的各區段由使用該區段的模組負責人維護（`[eval]` 歸 B，T06-01；`[[experiments]]` 歸 A）；`config.local.toml` 由各成員自行維護、不進版控。
 
 ### 1.1 交接產物的版控
 
@@ -98,7 +100,7 @@ term-project/
 | 子命令 | 模組 | 負責人 |
 |---|---|---|
 | `env` | `env.py` | A |
-| `data`（download／build／validate／stats） | `data.py` | A |
+| `data`（inspect／build／validate／stats） | `data.py` | A |
 | `index` | `index.py` | A |
 | `run`（排序模型 run；`--grid` 讀 `config.toml` 的 `[[experiments]]`） | `runs.py` | A |
 | `verify` | `verify.py` | A |
@@ -193,7 +195,10 @@ term-project/
 
 `fixtures/` 提供最小資料集：10 篇分欄位文件、4 個 query、qrels，以及：
 
-- **手算預期值**：TF-IDF、BM25、BM25F-a、BM25F-b 的分數（成員 A，T00-02，使用 §6 的固定值）；nDCG@10、Recall、MAP、judged@k（成員 B，T06-02）。
+- **排序模型的參考答案**：以 T00-03 的 stub 引擎為準。stub 直接照 §6 公式以迴圈計算 VSM、BM25、BM25F-a、BM25F-b，不做任何最佳化。
+- **極小手算案例**（成員 A，T00-02）：2～3 個（例如一篇文件、一個詞），使用 §6 的固定值，只用來驗證 stub 的公式寫對了；手算過程寫在 `fixtures/README.md`。
+- **正式引擎的驗收**：在 fixture 上，每個 model 的分數都必須與 stub 一致（誤差 ≤ 1e-6）；BM25 另外在真實資料上與 Pyserini 比對（§9-2）；`explain()` 各項加總必須等於 `search` 分數。
+- **評估指標的參考答案**（成員 B，T06-02）：nDCG@10、Recall、MAP 以 ranx 在 fixture 上算出的值為準，不必手算；ranx 沒有提供的指標（例如 judged@k）以極小手算案例驗證。
 - **假檔案**：三種方法各一份假的 expansion jsonl、假的 run 檔、Mock LLM client 的固定回應。
 
 所有模組都要能只靠 fixture 與 T00-03 的 stub 引擎完成開發與測試。fixture 路徑由 `qe_ir.testing` 提供（§1.2）。
@@ -256,7 +261,8 @@ term-project/
 # config.toml（共用設定，進版控；各區段由該區段的模組負責人維護，見 §1）
 [data]
 dataset = "wands"
-raw_dir = "data/raw/wands"
+raw_dir = "dataset/raw"
+license_file = "dataset/LICENSE"
 processed_dir = "output/processed/wands"
 
 [analyze]                 # 本區段的 hash 即 analyzer_ver

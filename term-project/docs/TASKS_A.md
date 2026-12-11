@@ -7,18 +7,18 @@
 | ID | 任務 | 依賴 | DoD |
 |---|---|---|---|
 | T00-01 | 專案骨架與環境：目錄、`.gitignore`、`pyproject.toml` + `uv.lock`（依賴分組 core/verify/llm/web/dev）、`src/main.py` 子命令註冊表、`env` 子命令、config 載入器、`config.toml` 與 `config.local.toml.example`、README stub | — | 目錄與檔案負責人表依 CONTRACTS §1；`.gitignore` 依 CONTRACTS §1.1（D-05 定案前 `output/` 全部 ignore；`config.local.toml` 一律 ignore）；全新 venv `uv sync` 後所有 `*.test.py` 可逐檔 `uv run python` 執行（匯入方式依 CONTRACTS §1.2）；`uv run python src/main.py --help` 列出 CONTRACTS §1.3 全部子命令，未實作者呼叫時回報「尚未實作」；`uv run python src/main.py env` 在兩位成員機器輸出 PASS/WARN/FAIL（Python 版本、RAM、磁碟；Java 與 pyserini 只在 verify 分組下檢查，缺少時 WARN）；config 載入器（`config.toml` + `config.local.toml` 逐鍵覆寫）單元測試涵蓋缺欄位、型別錯誤與覆寫合併 |
-| T00-02 | Fixture 與手算預期值 | T00-01 | 依 CONTRACTS §7 提供 10 篇分欄位文件、4 query、qrels，以及 TF-IDF、BM25、BM25F-a、BM25F-b 手算預期值（使用 CONTRACTS §6 固定值）；`fixtures/README.md` 說明手算過程；`qe_ir.testing` 依 `[paths] fixtures_dir` 提供 fixture 路徑 |
-| T00-03 | **介面文件 `docs/API.md` + fixture 上可執行的 stub 引擎**（暴力法實作 CONTRACTS §5 全部介面）+ 介面契約測試。**A 的第一個交付物** | T00-02 | 契約測試在 stub 上通過；成員 B 可只靠 stub 開發 QE；同一組契約測試之後必須在真引擎上通過（T02-05） |
+| T00-02 | Fixture 資料 + 極小手算案例 | T00-01 | 依 CONTRACTS §7 提供 10 篇分欄位文件、4 query、qrels；外加 2～3 個極小手算案例（例如一篇文件、一個詞；使用 CONTRACTS §6 固定值），用來驗證 T00-03 stub 的公式寫對了；`fixtures/README.md` 說明 fixture 內容與手算過程；`qe_ir.testing` 依 `[paths] fixtures_dir` 提供 fixture 路徑 |
+| T00-03 | **介面文件 `docs/API.md` + fixture 上可執行的 stub 引擎**（暴力法實作 CONTRACTS §5 全部介面；直接照 CONTRACTS §6 公式以迴圈計算，作為 VSM、BM25、BM25F-a、BM25F-b 的參考實作）+ 介面契約測試。**A 的第一個交付物** | T00-02 | 契約測試在 stub 上通過；stub 的四個 model 在 T00-02 的極小手算案例上吻合（誤差 ≤ 1e-6）；成員 B 可只靠 stub 開發 QE；同一組契約測試之後必須在真引擎上通過（T02-05） |
 | T00-04 | Run I/O + run metadata | T00-02 | TREC run 讀寫與格式驗證，排序規則依 CONTRACTS §5；每個 run 旁有 `.meta.json`，欄位依 CONTRACTS §2；fixture 測試驗證兩者 |
-| T01-01 | WANDS 取得（`data download` 子命令）與 schema 探查 | T00-01 | `uv run python src/main.py data download` 取得原始檔至 `data/raw/wands/`；來源、授權、引用格式填入 [DATA.md](DATA.md)；`docs/data_report.md` 記錄分隔符號、編碼、欄位、列數、缺值、features 分隔字元、label 分布，並與 DATA.md 預期 schema 逐項比對；有差異 → 停下回報 |
+| T01-01 | WANDS 取得（手動下載）與 schema 探查 | T00-01 | 原始檔手動下載至 `dataset/raw/`（作法見 [DATA.md](DATA.md)）；來源 URL、commit hash、授權、引用格式填入 [DATA.md](DATA.md)；探查程式可重跑；`docs/data_report.md` 記錄分隔符號、編碼、欄位、列數、缺值、features 分隔字元、label 分布，並與 DATA.md 預期 schema 逐項比對；有差異 → 停下回報 |
 | T01-02 | Corpus builder（分欄位 + 串接欄位） | T01-01 | 產出符合 CONTRACTS §2 Corpus 契約；契約測試在 fixture 上通過 |
 | T01-03 | Queries 與 qrels writer | T01-01、T06-01（B） | queries.tsv 保留 query_class（若存在）；qrels **僅機械式轉檔**，label→grade 映射讀自 `config.toml` 的 `[eval]` 區段；fixture 測試替換映射後輸出隨之改變；兩者契約測試通過 |
 | T01-04 | 資料驗證器與統計圖 | T01-02、T01-03 | 驗證 id 唯一、qrels docid ∈ corpus、每 query ≥1 相關、空文字、評估用 expansion 檔 qid 非 null；fixture 正反例測試通過；在 WANDS 上通過；統計圖（query 長度、相關文件數／query、各欄位長度）存入 `output/eval/figures/`，可在 fixture 上產出 |
 | T02-01 | **`analyze()`**（設定由 config；stemming 可開關；輸出 `analyzer_ver`） | T00-01 | 單元測試；相同設定 hash 相同、不同設定 hash 不同；細節依 D-10 |
-| T02-02 | 索引建構：分欄位 inverted index + 串接索引 + forward index + `doc_vector()` + `collection_stats()` + 序列化 | T02-01、T01-02 | fixture 上 df/tf、`doc_vector`、`collection_stats` 與手算一致；序列化 round-trip 測試通過；記錄 `analyzer_ver`；通過 T00-03 契約測試中的對應項目 |
-| T02-03 | **BM25 baseline（串接欄位）+ `search()` + top-1000 run 輸出** | T00-04、T02-02、T01-03 | fixture 分數與手算值吻合（誤差 ≤ 1e-6）；結果決定性；idf 公式與統計來源記入 D-13；在 WANDS 上產出 `wands__bm25__none__base` |
-| T02-04 | TF-IDF VSM + BM25F-a + BM25F-b | T02-03 | **三個模型分別**驗證 fixture 分數與手算值吻合；VSM 權重方案記入 DECISIONS |
-| T02-05 | `search_text()` + `explain()` | T02-03、T02-04 | 對四種 model，`explain` 各項加總 = `search` 分數（fixture 測試）；真引擎通過 T00-03 全部契約測試 |
+| T02-02 | 索引建構：分欄位 inverted index + 串接索引 + forward index + `doc_vector()` + `collection_stats()` + 序列化 | T02-01、T01-02 | fixture 上 df/tf、`doc_vector`、`collection_stats` 與 stub 一致；序列化 round-trip 測試通過；記錄 `analyzer_ver`；通過 T00-03 契約測試中的對應項目 |
+| T02-03 | **BM25 baseline（串接欄位）+ `search()` + top-1000 run 輸出** | T00-04、T02-02、T01-03 | fixture 上分數與 stub 一致（誤差 ≤ 1e-6）；結果決定性；idf 公式與統計來源記入 D-13；在 WANDS 上產出 `wands__bm25__none__base`；真實資料上的 Pyserini 比對見 T02-06 |
+| T02-04 | TF-IDF VSM + BM25F-a + BM25F-b | T02-03 | **三個模型分別**驗證 fixture 上分數與 stub 一致（誤差 ≤ 1e-6）；VSM 權重方案記入 DECISIONS |
+| T02-05 | `search_text()` + `explain()` | T02-03、T02-04 | 對四種 model，fixture 上 `search` 分數與 stub 一致（誤差 ≤ 1e-6），且 `explain` 各項加總 = `search` 分數（fixture 測試）；真引擎通過 T00-03 全部契約測試 |
 | T02-06 | Pyserini 驗證：pretokenized 索引建構 + 比對 | T02-01、T02-03 | fixture 上可建索引並查詢（k1、b 同 CONTRACTS §6）；產出 `output/eval/verify/pyserini_compare.csv`（CONTRACTS §9-2 的指標）；WANDS 結果與差異來源寫入 DECISIONS，明示是否達 D-15 門檻 |
 | T02-07 | **Baseline 健全性檢查**（對照 T02-06 與 ranx） | T02-03、T02-06 | 腳本在 fixture 上可跑通；WANDS 結論寫入 DECISIONS；異常即停 |
 | T03-01 | Web demo 核心：輸入 query，BM25／Rocchio／LLM 三欄並排；即時 LLM | T02-05、T05-05（B）、T05-08（B） | 以 fixture 索引 + 假 expansion jsonl + stub `expand()` + Mock LLM client 本機啟動，測試客戶端 smoke test 通過；480 個 WANDS query 的 LLM 欄讀正式快取；非 WANDS query 觸發即時呼叫並只寫入 demo 快取，正式快取未被寫入（CONTRACTS §9-7）；框架依 D-29；`uv run python src/main.py demo` 啟動；模板（若需要）放 `src/templates/` |

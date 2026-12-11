@@ -125,7 +125,7 @@ proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；R
 | 風險 | 緩解 |
 |---|---|
 | 成員 B 等待 A 的介面而被卡住 | T00-03 最先交付；CONTRACTS §8 替代品 |
-| 自寫 BM25／BM25F 有 bug | fixture 手算值、Pyserini 比對、`explain` 加總檢查 |
+| 自寫 BM25／BM25F 有 bug | fixture 上與 stub 參考實作比對（stub 以極小手算案例驗證）、Pyserini 比對、`explain` 加總檢查 |
 | Demo 即時 LLM 結果混入評估 | 獨立 demo 快取；評估路徑拒讀 |
 | 交接產物（擴展檔、LLM 快取）未進版控，demo 與重現流程斷線 | D-05 決定交接方式（CONTRACTS §1.1） |
 | 時程膨脹 | 必做優先；加分依上方順序，從尾端刪 |

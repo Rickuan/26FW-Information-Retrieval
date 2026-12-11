@@ -1,0 +1,11 @@
+product_id	product_name	product_class	category hierarchy	product_description	product_features	rating_count	average_rating	review_count
+3	red velvet sofa	Sofas|Sectionals	Furniture / Living Room Furniture / Sofas	this red sofa has a velvet seat and solid wood legs .	color : red|overallwidth-sidetoside:84|upholsterymaterial : velvet|reclining : no|removablecushions : yes	12	4.5	10
+7	walnut tv stand for tvs up to 65 ''	TV Stands	Furniture / Living Room Furniture / A/V Component Shelving	a tv stand with two shelves for a/v components .	overallheight-toptobottom:24|material : wood|cablemanagement : yes	3	4.0	3
+10	blue accent chair				color : blue|armtype : armless			
+12	grey sectional sofa	Sectionals	Furniture / Living Room Furniture / Sectionals	this grey sectional sofa seats five and fits a large living room . the cushions are filled with high density foam and wrapped in soft polyester fabric . the frame is made of solid pine wood and engineered wood for long lasting support . the chaise can be placed on the left or right side . each seat cushion is reversible and the back cushions are attached . assembly is simple and the legs screw into the base . spot clean only .	color : grey|seatingcapacity:5|reversible : yes	40	4.2	35
+21	throw pillow	Accent Pillows	Décor & Pillows / Decorative Pillows & Blankets / Throw Pillows	soft accent pillow .	fillmaterial : polyester|removablecover : yes	5	5.0	2
+25	sofa	Sofas	Furniture / Sofas		color : red			
+30	farmhouse wall clock	Wall Clocks	Décor & Pillows / Clocks / Wall Clocks	a round wall clock with analog display .	timedisplay : analog : numerical| : no|batteriesincluded : no|clockfacediameter:18	1	3.0	1
+41	anjuan 31 '' armless sofa bed	Sofas|Futons		feature : 100 % brand new . colour : gray , navy .	seatingcapacity:1|design : sofa bed|tuftedcushions : no			
+56	mid-century tv console	TV Stands	Furniture / Living Room Furniture / TV Stands & Entertainment Centers		dsprimaryproductstyle : mid-century modern|numberofshelves:3	7	4.8	6
+100	throw pillow	Accent Pillows	Décor & Pillows / Decorative Pillows & Blankets / Throw Pillows	soft accent pillow .	fillmaterial : polyester|removablecover : yes	5	5.0	2
