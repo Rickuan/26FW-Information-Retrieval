@@ -5,6 +5,7 @@ description = "Query expansion for e-commerce product search on WANDS (26FW Info
 requires-python = ">=3.12"
 # core：主引擎與資料處理（CONTRACTS §1）
 dependencies = [
+    "nltk>=3.10.4",
     "pandas>=3.0",  # 讀 WANDS CSV，比照官方 read_dataset.ipynb（T01-01）
 ]
 
