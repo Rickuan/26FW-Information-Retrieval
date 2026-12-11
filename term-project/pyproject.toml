@@ -1,0 +1,19 @@
+[project]
+name = "term-project"
+version = "0.1.0"
+description = "Query expansion for e-commerce product search on WANDS (26FW Information Retrieval term project)"
+requires-python = ">=3.12"
+# core：主引擎與資料處理（CONTRACTS §1）
+dependencies = [
+    "nltk>=3.10.4",
+    "pandas>=3.0",  # 讀 WANDS CSV，比照官方 read_dataset.ipynb（T01-01）
+]
+
+# 依賴分組依 CONTRACTS §1：core（上方 dependencies）/ verify / llm / web / dev。
+# 只做依賴管理，不安裝本專案（無 build-system；比照 HW3，測試以 sys.path.insert 匯入 src/）。
+# 安裝選配分組：uv sync --group verify（或 llm、web）。
+[dependency-groups]
+verify = []  # Pyserini 驗證（T02-06）；待 D-14 確認 Java 可用後加入 pyserini
+llm = []     # LLM client（T05-01，成員 B）；待 D-17 選定供應商
+web = []     # Web demo（T03-01）；待 D-29 選定框架
+dev = []     # 開發與健全性檢查（例：ranx，T02-07、T06-02）；需要時再加入

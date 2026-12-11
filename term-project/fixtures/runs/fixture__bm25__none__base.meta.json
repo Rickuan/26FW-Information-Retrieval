@@ -1,0 +1,72 @@
+{
+  "analyzer_ver": "stub-e48d648b7976",
+  "config": {
+    "analyze": {
+      "stemming": true
+    },
+    "data": {
+      "dataset": "wands",
+      "license_file": "dataset/LICENSE",
+      "processed_dir": "output/processed/wands",
+      "raw_dir": "dataset/raw"
+    },
+    "demo": {},
+    "eval": {
+      "binary_threshold": 1,
+      "grade_map": {
+        "Exact": 2,
+        "Irrelevant": 0,
+        "Partial": 1
+      }
+    },
+    "experiments": [
+      {
+        "model": "bm25",
+        "qe": "none",
+        "run_name": "wands__bm25__none__base"
+      }
+    ],
+    "index": {
+      "dir": "output/indexes"
+    },
+    "output": {
+      "depth": 1000,
+      "seed": 42
+    },
+    "paths": {
+      "fixtures_dir": "fixtures",
+      "output_dir": "output",
+      "runs_dir": "output/runs"
+    },
+    "qe": {
+      "expansion_dir": "output/expansions"
+    },
+    "rank": {
+      "b": 0.75,
+      "field_weights": {
+        "category": 2,
+        "class": 2,
+        "description": 1,
+        "features": 1,
+        "name": 3
+      },
+      "k1": 1.2
+    }
+  },
+  "created_at": "2026-12-11T00:00:00+00:00",
+  "extra": {
+    "model": "bm25",
+    "note": "fixture 假 run：stub 引擎產生",
+    "qe": "none"
+  },
+  "git": {
+    "commit": "905bbabac25355a261064fb7fde1b6d432f312a7",
+    "dirty": true
+  },
+  "inputs": {
+    "fixtures/processed/corpus.jsonl": "1830f1cea1e9c0811c33869756b41e5f0d102884010a39b881aab1b69ac88175",
+    "fixtures/processed/queries.tsv": "53348c12994b271a4c00e5774eeb2afddb9a3c4c5754b22718333011fb1d0b00"
+  },
+  "run_name": "fixture__bm25__none__base",
+  "seed": 42
+}

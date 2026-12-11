@@ -13,9 +13,10 @@
 
 ## 補充規則
 
-- **分支名與 commit scope 都必須帶 task ID**：分支 `feat/T07-02-query-features`；commit `✨ feat(T07-02): add query length feature`。
-- Planning 檔放在 `term-project/plans/`，以 task ID 開頭（例：`plans/T07-02-query-features.md`）。
-- 一個 task 一個 PR；描述含 task ID、DoD 勾選、是否變更契約；由另一位成員 review。
+- Planning 檔放在 `term-project/plans/`。
+- planning file 以 epic 為單位，一個 epic 一份，放在 `plans/`，例如 `plans/T01-data.md`、`plans/T02-ranking.md`；同一 epic 內的各個 task 寫在同一份檔案的不同章節。
+- T00（初期建置）不寫 planning file。
+- 一個 task 一個 PR；描述含DoD 勾選、是否變更契約；由另一位成員 review。
 - 決策一律記入 [DECISIONS](docs/DECISIONS.md) 的決策紀錄（日期、ID、決策、決策者、理由）。
 - 契約變更依 [CONTRACTS](docs/CONTRACTS.md) 開頭的規則處理。
 - API key 只放環境變數或未追蹤檔案，不入版控。
