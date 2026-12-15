@@ -6,8 +6,8 @@
 - idf 與 VSM 權重方案依 DECISIONS（2026-12-11 D-13）：
   * BM25 類：idf(t) = ln(1 + (N − df + 0.5) / (df + 0.5))（Lucene 版），df 與 N 取自串接欄位 contents。
   * VSM：文件端 ltc（(1 + log10 tf) · log10(N/df)，再除以文件向量長度）；query 端乘上 idf。
-- 內建簡易 `analyze()`：轉小寫後取連續的字母數字（不含底線）。正式版在 T02-01；
-  呼叫端一律透過 `qe_ir.api.analyze`，更換時不需要修改。
+- 內建簡易 `analyze()`：轉小寫後取連續的字母數字（不含底線）。T02-01 起已不是預設 analyzer：
+  引擎預設透過 `qe_ir.api.analyze`（正式版，D-10）斷詞；簡易版保留，只供 `stub.test.py` 測試它本身。
 """
 
 from __future__ import annotations

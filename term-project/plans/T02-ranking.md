@@ -37,6 +37,7 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **`analyzer_ver`** = sha1（`[analyze]` 區段 + 程式內 `RULES_VERSION` + 實際停用詞清單排序後內容 + nltk 版本）前 12 碼。改規則必須遞增 `RULES_VERSION`，否則 hash 不會變。
 - **停用詞資料不存在**：第一次呼叫時載入；`LookupError` → 呼叫 `nltk.download("stopwords", quiet=True)`（與 HW1、CI 相同）→ 仍失敗（離線）→ raise `RuntimeError`，訊息附上 `uv run python -m nltk.downloader stopwords`。**不退回空清單**，避免靜默改變斷詞結果。
 - **api 接線**：`api.analyze`／`api.analyzer_ver` 改為委派 `qe_ir.analyze`（設定取自 config）；stub 透過 `api.analyze` 斷詞，自動跟著換；改寫 `stub.test.py` 的委派測試（該測試已註明 T02-01 會改寫）。
+- **實作與計畫的差異**：(1) 單位詞 `feet`、`ft`、`inches` 不論前面有沒有數字都轉成 `foot`／`inch`（Porter 不會把 feet 變成 foot），`RULES_VERSION` = 2；(2) `d`、`m` 是 nltk 停用詞，不列入拆開清單（`5m` 保持一個 token）；單位清單也納入 hash；(3) Porter 不冪等（WANDS 約 2% 詞彙），新增規則「`analyze()` 只接受原始文字」，見 API.md；fixture 檢查改為「詞來自 analyze(原始文字)／在 fixture 詞彙表中」，Rocchio／RM3 假擴展只保留詞彙表中的詞。
 - **DoD 驗證**：`analyze.test.py` 為每條規則與上表實例寫一個案例（含反例 `3 in 1`、`home 's`、`cu . ft.`、型號不拆、跨 `\n` 不合併）；hash：相同設定相同，改 `stemming`／`stopwords`／`RULES_VERSION` 皆不同；以注入的載入器模擬 `LookupError` 與離線失敗；`EngineContract` 在 stub 上仍全部通過。
 
 ## 2. T02-02 索引

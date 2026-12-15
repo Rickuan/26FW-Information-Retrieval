@@ -41,9 +41,15 @@ name、description、features 都是已斷詞的小寫文字（標點前後有�
 
 ## 假 expansion 與假 run
 
-- `orig` 為 `analyze(query)` 的 tf 正規化；`expansion` 是手寫的詞分布（LLM 則為 `analyze(raw)` 的 tf），權重皆正規化為總和 1，並以 6 位小數寫出（因此總和可能有 1e-6 量級的捨入誤差）。
-- `meta.analyzer_ver` 是 stub analyzer 的版本。T02-01 換成正式 `analyze()` 後，依 CONTRACTS §3 這些檔案會被視為失效；屆時以正式 analyzer 重新產生，`analyze()` 的輸出必須仍是這些詞。
-- `runs/` 是 stub 以 `bm25` 跑出的結果：`base` 為原始 query，`rocchio__lam05` 為 `0.5·orig + 0.5·expansion`。它們只是格式正確的假檔，**不是**正式引擎的參考答案（參考答案一律由 stub 即時計算）。
+- `orig` 為 `analyze(query)` 的 tf 正規化；`expansion` 中，Rocchio／RM3 是手寫的詞分布，詞全部取自 fixture 索引的詞彙表（與真實 Rocchio／RM3 取自 `doc_vector` 一致，不經過 `analyze()`）；LLM 則為 `analyze(raw)` 的 tf。權重皆正規化為總和 1，並以 6 位小數寫出（因此總和可能有 1e-6 量級的捨入誤差）。
+- `meta.analyzer_ver` 是產生時的 analyzer 版本。`analyzer_ver` 改變後（CONTRACTS §3 視為失效），在 `term-project/` 下重新產生：
+
+  ```
+  uv run python -c "import sys; sys.path.insert(0, 'src'); from qe_ir.testing import regenerate_fixture_expansions as r; r(write=True)"
+  ```
+
+  重產時 `orig` 由 query、LLM 由 `raw` 各呼叫一次 `analyze()`；Rocchio／RM3 只保留仍在 fixture 詞彙表中的詞並重新正規化（不重新分析，因為 `analyze()` 不冪等）。`testing.test.py` 會檢查檔案等於重產的結果，忘了重產時測試失敗。
+- `runs/` 是 stub 以 `bm25` 跑出的結果（T02-01 之前的簡易 analyzer）：`base` 為原始 query，`rocchio__lam05` 為 `0.5·orig + 0.5·expansion`。它們只是格式正確的假檔，**不是**正式引擎的參考答案（參考答案一律由 stub 即時計算），也是評估工具的固定輸入，因此 `analyzer_ver` 改變時**不重產**。
 
 ## 極小手算案例
 

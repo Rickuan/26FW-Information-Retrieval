@@ -15,8 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from qe_ir import api, data
-from qe_ir.testing import (fixture_path, fixtures_dir, load_corpus, load_expansions, load_qrels,
-                           load_queries, test_config)
+from qe_ir.testing import (EXPANSION_METHODS, fixture_path, fixtures_dir, load_corpus, load_expansions, load_qrels,
+                           fixture_vocabulary, load_queries, regenerate_fixture_expansions, test_config)
 
 
 def _read_raw(name: str) -> list[dict[str, str]]:
@@ -165,6 +165,7 @@ class ExpansionFormatTest(unittest.TestCase):
 
     def test_expansion_contract(self) -> None:
         qids = {q["qid"]: q["query"] for q in load_queries()}
+        vocab = fixture_vocabulary()
         for method in ("rocchio", "rm3", "llm"):
             recs = load_expansions(method)
             with self.subTest(method=method):
@@ -177,8 +178,12 @@ class ExpansionFormatTest(unittest.TestCase):
                         w = r[key]
                         self.assertTrue(w and all(v >= 0 for v in w.values()))
                         self.assertAlmostEqual(sum(w.values()), 1.0, delta=1e-5)  # 6 位小數的捨入誤差
-                        self.assertTrue(all(api.analyze(t) == [t] for t in w), "term 必須是 analyze() 的輸出")
+                    # term 必須是 analyze() 對原始文字的輸出；analyze() 不冪等（Porter），不能以 analyze(t) == [t] 檢查
                     self.assertEqual(set(r["orig"]), set(api.analyze(r["query"])))
+                    if method == "llm":
+                        self.assertLessEqual(set(r["expansion"]), set(api.analyze(r["raw"])))
+                    else:  # 真實的 Rocchio／RM3 擴展詞取自 doc_vector，本來就是索引詞
+                        self.assertLessEqual(set(r["expansion"]), vocab)
                     self.assertIn("analyzer_ver", r["meta"])
                     self.assertIn("params", r["meta"])
                     self.assertIn("ts", r["meta"])
@@ -188,6 +193,19 @@ class ExpansionFormatTest(unittest.TestCase):
                         self.assertIn("prompt_ver", r["meta"])
                     else:
                         self.assertIsNone(r["raw"])
+
+    def test_expansions_match_current_analyzer(self) -> None:
+        """analyzer_ver 改變後必須重產假 expansion（plans/T02-ranking.md §9）：檔案 = 以目前 analyze() 重算的結果。"""
+        regenerated = regenerate_fixture_expansions(write=False)
+        for method in EXPANSION_METHODS:
+            for got, want in zip(load_expansions(method), regenerated[method], strict=True):
+                with self.subTest(method=method, qid=got["qid"]):
+                    self.assertEqual(got["meta"]["analyzer_ver"], api.analyzer_ver(),
+                                     "假 expansion 已失效，請以 testing.regenerate_fixture_expansions(write=True) 重產")
+                    for key in ("orig", "expansion"):
+                        self.assertEqual(set(got[key]), set(want[key]))
+                        for t, w in want[key].items():
+                            self.assertAlmostEqual(got[key][t], w, delta=1e-5)  # 6 位小數重新正規化的捨入
 
     def test_mock_llm_responses_match_llm_expansion(self) -> None:
         mock = json.loads(fixture_path("llm", "mock_responses.json").read_text(encoding="utf-8"))

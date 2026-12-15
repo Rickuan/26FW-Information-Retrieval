@@ -7,8 +7,8 @@
     engine = api.open_engine("stub")              # fixture 上的 stub 引擎
     engine.search({"red": 0.5, "sofa": 0.5}, "bm25", k=10)
 
-- `analyze()` 與 `analyzer_ver()` 是全系統唯一的文字處理；目前委派給 stub 的簡易 analyzer，
-  T02-01 完成後改委派給 `qe_ir.analyze`，呼叫端不需要修改。
+- `analyze()` 與 `analyzer_ver()` 是全系統唯一的文字處理；委派給 `qe_ir.analyze`（T02-01，D-10），
+  設定取自 config `[analyze]`。
 - 引擎物件提供 search、search_text、doc_vector、collection_stats、explain（`Engine` protocol）。
 - 排序規則（§5）：分數四捨五入到 `SCORE_DECIMALS` 位後降冪，同分時 docid（字串）升冪。
 """
@@ -90,17 +90,17 @@ class Engine(Protocol):
 # ---------- 全系統唯一文字處理 ----------
 
 def analyze(text: str) -> list[str]:
-    """全系統唯一的斷詞（§5）。T02-01 前委派給 stub 的簡易 analyzer。"""
-    from qe_ir import stub  # 延遲匯入，避免與 stub 互相匯入
+    """全系統唯一的斷詞（§5）；規則見 `qe_ir.analyze`（D-10）。"""
+    from qe_ir import analyze as _analyze  # 延遲匯入：只在需要時載入 nltk
 
-    return stub.analyze(text)
+    return _analyze.analyze(text)
 
 
 def analyzer_ver() -> str:
     """目前 analyze() 設定的 hash（§5）；擴展檔與索引以此判斷是否失效（§3）。"""
-    from qe_ir import stub
+    from qe_ir import analyze as _analyze
 
-    return stub.analyzer_ver()
+    return _analyze.analyzer_ver()
 
 
 # ---------- 共用規則（stub 與正式引擎都呼叫） ----------

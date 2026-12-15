@@ -14,14 +14,14 @@ from qe_ir import api
 
 engine = api.open_engine("stub")            # fixture 的 10 篇文件；k1、b、欄位權重取自 config.toml [rank]
 
-api.analyze("Red Velvet Sofa")              # ['red', 'velvet', 'sofa']
+api.analyze("Red Velvet Sofas")             # ['red', 'velvet', 'sofa']
 engine.search_text("red sofa", "bm25", k=3)
-# [('25', 3.468008...), ('3', 3.465847...), ('41', 1.330818...)]
+# [('25', 3.770929...), ('3', 3.736135...), ('41', 1.431177...)]
 
 engine.search({"red": 0.25, "sofa": 0.5, "velvet": 0.25}, "bm25", k=3)   # 加權 query（composer 的輸出）
 engine.doc_vector("3", "name")              # {'red': 1, 'velvet': 1, 'sofa': 1}
 st = engine.collection_stats()              # contents 欄位的 N、df、cf、總詞數、平均長度
-st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.02681...)
+st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.05479...)
 engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的分數拆解
 ```
 
@@ -46,10 +46,15 @@ engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的�
 **全系統唯一的文字處理**。擴展詞、回饋文件的詞、LLM 輸出的詞都必須經過它，否則會和索引的詞彙對不上（CONTRACTS §9-1）。
 
 - 回傳 token 清單，保留順序與重複（要 tf 就自己 `Counter`）。空字串回傳 `[]`。
-- 目前是 stub 的簡易版：轉小寫，取連續的字母數字（含 `é` 等 Unicode 字母；底線與標點都是分隔）。例：`"A/V Component"` → `['a', 'v', 'component']`。
-- 正式版在 T02-01（D-10，可能加入 stemming、停用詞），屆時同一個函式會換成正式版。**不要依賴目前的輸出細節**，例如不要寫死 `"sofas"` 不會被 stem。
+- **只接受原始文字，不得對它的輸出再呼叫一次**。Porter 不是冪等的：`analyze("farmhouse")` → `['farmhous']`，但 `analyze("farmhous")` → `['farmhou']`；WANDS 約 2% 的詞彙會這樣改變，有些甚至變成停用詞而消失（`ups` → `up` → `[]`）。因此：
+  - Rocchio／RM3 的擴展詞取自 `doc_vector`／`collection_stats`，本身就是索引詞，**直接使用**，不要再過 `analyze()`。
+  - LLM 擴展詞：對 LLM 的原始輸出（`raw`）呼叫一次 `analyze()`。
+  - UI 高亮：對商品原文呼叫 `analyze()`，再和 query 的詞比對；不要反過來分析詞。
+- 規則（D-10，細節見 `src/qe_ir/analyze.py` docstring）：去重音（`décor` → `decor`）、轉小寫；英寸與英尺的各種寫法正規化為 `inch`、`foot`（`36"`、`36 ''`、`36 in`、`36 inches` → `36 inch`；`5'`、`5 ft.`、`6 feet` → `foot`；`3 in 1` 的 `in` 不轉換）；黏在一起的 `18x18`、`7qt` 拆開，型號（`e12`、`w003096809`）不拆；小數 `72.5` 與分數 `3/4` 為單一 token，連字號、`/`、`|`、`:` 為分隔；nltk 英文停用詞；Porter stemming。例：`'fawkes 36" blue vanity'` → `['fawk', '36', 'inch', 'blue', 'vaniti']`。
+- 設定在 `config.toml` 的 `[analyze]`（`stemming`、`stopwords`、`units`）；設定或規則一改，`analyzer_ver` 就改變。
+- nltk 停用詞資料不存在時會自動下載一次；離線無法下載時 raise `RuntimeError`，請執行 `uv run python -m nltk.downloader stopwords`。
 
-`api.analyzer_ver() -> str`：目前 analyzer 設定的 hash（例 `"stub-e48d648b7976"`）。寫 expansion 檔時填入 `meta.analyzer_ver`；版本不同的擴展檔視為失效（CONTRACTS §3）。
+`api.analyzer_ver() -> str`：目前 analyzer 設定與規則版本的 hash（例 `"a2-e6fa669f1b33"`）。寫 expansion 檔時填入 `meta.analyzer_ver`；版本不同的擴展檔視為失效（CONTRACTS §3）。
 
 ## `api.open_engine(kind="stub", corpus_path=None, cfg=None) -> Engine`
 
@@ -82,7 +87,7 @@ stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要
 
 ```python
 engine.search({"pillow": 1.0}, "bm25")
-# [('100', 2.258694...), ('21', 2.258694...)]   # 100 與 21 內容相同 → 同分，依字串排序；其他文件不含 pillow
+# [('100', 2.159815...), ('21', 2.159815...), ('30', 1.187270...)]   # 100 與 21 內容相同 → 同分，依字串排序
 ```
 
 ## `engine.search_text(text, model, k=1000)`
@@ -128,6 +133,8 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 | `load_corpus()`、`load_queries()`、`load_qrels()` | 讀 fixture 的 corpus、queries（`[{"qid","query","query_class"}]`）、qrels（`qid → docid → grade`） |
 | `load_expansions(method)` | 讀 `expansions/{method}__fixture.jsonl`（rocchio、rm3、llm） |
 | `reference_engine()` | fixture 上的 stub 引擎（不讀 `config.local.toml`） |
+| `fixture_vocabulary()` | fixture 索引（contents）的詞彙表 |
+| `regenerate_fixture_expansions(write=False)` | `analyzer_ver` 改變後重產假 expansion（見 [fixtures/README.md](../fixtures/README.md)） |
 | `test_config()` | 測試用設定（只讀 `config.toml`） |
 
 fixture 的內容見 [fixtures/README.md](../fixtures/README.md)。

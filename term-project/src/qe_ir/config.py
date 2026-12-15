@@ -30,6 +30,8 @@ SCHEMA: dict[tuple[str, str], tuple[type, ...]] = {
     ("data", "features_attr_only_values"): (list,),
     ("data", "qrels_dedup"): (str,),
     ("analyze", "stemming"): (bool,),
+    ("analyze", "stopwords"): (str,),
+    ("analyze", "units"): (bool,),
     ("index", "dir"): (str,),
     ("rank", "k1"): (int, float),
     ("rank", "b"): (int, float),

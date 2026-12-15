@@ -16,7 +16,9 @@ features_attr_only_values = ["yes"]
 qrels_dedup = "max"
 
 [analyze]                               # 本區段的 hash 即 analyzer_ver（T02-01）
-stemming = true                         # 細節依 D-10（⏳）
+stemming = true                         # Porter；false 供 stemming 消融（T04-07）。規則依 D-10
+stopwords = "nltk-english"              # "nltk-english" | "none"
+units = true                            # 英寸／英尺正規化與數字單位拆開（D-10）
 
 [index]
 dir = "output/indexes"

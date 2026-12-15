@@ -160,7 +160,7 @@
 - WARN：`qrels: 每個 query 至少一個 grade ≥ 1 的文件：qid 366（drudge report）`
 - 評估用擴展檔的 qid 檢查略過（`output/expansions/` 尚不存在）。
 
-**統計**（`data stats` → `output/data/data_stats.csv`，欄位 `statistic,value,count`；長度以 `analyze()` 計算，目前為 stub analyzer）：query 長度、每個 query 的相關文件數（grade ≥ 1）、五個欄位與 contents 的長度分布。圖表在撰寫報告時以這份 CSV 製作。
+**統計**（`data stats` → `output/data/data_stats.csv`，欄位 `statistic,value,count`；長度以 `analyze()` 計算，`analyzer_ver` = `a2-e6fa669f1b33`，T02-01）：query 長度、每個 query 的相關文件數（grade ≥ 1）、五個欄位與 contents 的長度分布。圖表在撰寫報告時以這份 CSV 製作。平均長度：query 3.25、name 6.40、class 2.15、category 8.16、description 40.63、features 96.37、contents 153.72（`analyzer_ver` 改變時重跑 `data stats` 並更新本段）。
 
 ## 待決事項（T01-01 當時記錄；處理方式見上方「待決事項的處理」）
 
