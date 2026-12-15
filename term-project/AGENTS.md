@@ -9,7 +9,7 @@
    - 成員 A：[OVERVIEW](docs/OVERVIEW.md) → [CONTRACTS](docs/CONTRACTS.md) → [TASKS_A](docs/TASKS_A.md) → [DECISIONS](docs/DECISIONS.md)；需要時讀 [TASKS_SHARED](docs/TASKS_SHARED.md)、[DATA](docs/DATA.md)
    - 成員 B：[OVERVIEW](docs/OVERVIEW.md) → [CONTRACTS](docs/CONTRACTS.md) → [TASKS_B](docs/TASKS_B.md) → [DECISIONS](docs/DECISIONS.md)；需要時讀 [TASKS_SHARED](docs/TASKS_SHARED.md)
    - **不需要也不應該讀另一位成員的 TASKS 檔**；跨成員的依賴與替代品見 CONTRACTS §8。
-3. 確認即將開工的 task 所需決策（DECISIONS 中 ⏳／⚠️ 項）；屬於所代表成員的，附預設建議詢問；屬於另一位成員的，不自行決定，記為待辦並通知。
+3. 確認即將開工的 task 所需決策（DECISIONS 中 ⏳ 項）。待定項目由誰決定，依「阻塞的 task」欄中該 task 所在的 TASKS 檔判斷（TASKS_A → 成員 A，TASKS_B → 成員 B，TASKS_SHARED → 共同；阻塞的 task 分屬多個 TASKS 檔時，算共同；DECISIONS 內文明寫由誰決定的，以內文為準，例如 D-22 為共同）；屬於所代表成員的，附預設建議詢問；屬於另一位成員的，不自行決定，記為待辦並通知；共同的，需先與另一位成員協調。
 
 ## 補充規則
 
@@ -17,7 +17,7 @@
 - planning file 以 epic 為單位，一個 epic 一份，放在 `plans/`，例如 `plans/T01-data.md`、`plans/T02-ranking.md`；同一 epic 內的各個 task 寫在同一份檔案的不同章節。
 - T00（初期建置）不寫 planning file。
 - 一個 task 一個 PR；描述含DoD 勾選、是否變更契約；由另一位成員 review。
-- 決策一律記入 [DECISIONS](docs/DECISIONS.md) 的決策紀錄（日期、ID、決策、決策者、理由）。
+- 決策一律記入 [DECISIONS](docs/DECISIONS.md) 的決策紀錄（日期、ID、決策、理由）。
 - 契約變更依 [CONTRACTS](docs/CONTRACTS.md) 開頭的規則處理。
 - API key 只放環境變數或未追蹤檔案，不入版控。
 
@@ -55,5 +55,5 @@
 | Pyserini 比對未達 D-15 門檻 | 停下，先排除 `analyze()` 不一致與實作錯誤，回報結果 |
 | Pyserini／Java 無法安裝 | 回報，由成員 A 決定替代方案 |
 | LLM 呼叫預估成本超過 D-17 上限 | 停下，提出縮減方案 |
-| 需要另一位成員的決策（⚠️ 項）才能繼續 | 停下，通知該成員，先以 CONTRACTS §8 的替代品進行其他工作 |
+| 需要另一位成員的決策（依開工前第 3 步判斷）才能繼續 | 停下，通知該成員，先以 CONTRACTS §8 的替代品進行其他工作 |
 | 需要變更 CONTRACTS | 先徵得兩位成員同意 |

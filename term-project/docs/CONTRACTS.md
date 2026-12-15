@@ -63,7 +63,7 @@ term-project/
 
 ### 1.1 交接產物的版控
 
-> 狀態：⚠️ 待共同確認（D-05）。
+> 狀態：⏳ 待共同確認（D-05）。
 
 成員 B 產生的 `output/expansions/` 與 `output/cache/llm/` 是成員 A 的 demo 與重現流程（`reproduce` 子命令）的輸入。若一律 gitignore，兩人之間沒有交接管道，重現流程也會斷線。
 
@@ -276,7 +276,7 @@ description = 1
 
 [qe]
 expansion_dir = "output/expansions"
-# lambda_rocchio / lambda_rm3 / lambda_llm：⚠️ 待 B 定值（D-19～D-21）
+# lambda_rocchio / lambda_rm3 / lambda_llm：⏳ 待 B 定值（D-19～D-21）
 
 [eval]                    # 成員 B 維護（T06-01）
 grade_map = { Exact = 2, Partial = 1, Irrelevant = 0 }

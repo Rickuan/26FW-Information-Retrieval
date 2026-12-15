@@ -34,9 +34,9 @@ description = 1
 
 [qe]
 expansion_dir = "output/expansions"
-# lambda_rocchio / lambda_rm3 / lambda_llm：⚠️ 待 B 定值（D-19～D-21）
+# lambda_rocchio / lambda_rm3 / lambda_llm：⏳ 待 B 定值（D-19～D-21）
 
-[eval]                                  # 成員 B 維護（T06-01）；目前為 CONTRACTS §10 預設值，⚠️ 待 B 確認（D-23）
+[eval]                                  # 成員 B 維護（T06-01）；目前為 CONTRACTS §10 預設值，⏳ 待 B 確認（D-23）
 grade_map = { Exact = 2, Partial = 1, Irrelevant = 0 }
 binary_threshold = 1
 
