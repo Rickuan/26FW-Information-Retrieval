@@ -14,7 +14,9 @@ dependencies = [
 # 只做依賴管理，不安裝本專案（無 build-system；比照 HW3，測試以 sys.path.insert 匯入 src/）。
 # 安裝選配分組：uv sync --group verify（或 llm、web）。
 [dependency-groups]
-verify = []  # Pyserini 驗證（T02-06）；待 D-14 確認 Java 可用後加入 pyserini
+verify = [
+    "pyserini>=2.5.0",  # BM25 驗證（T02-06；D-14、D-32）；需要 JDK 21；只在本機安裝，CI 不裝
+]
 llm = []     # LLM client（T05-01，成員 B）；待 D-17 選定供應商
 web = []     # Web demo（T03-01）；待 D-29 選定框架
 dev = [

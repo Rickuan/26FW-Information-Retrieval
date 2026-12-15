@@ -41,6 +41,7 @@ class RankEngine:
         self._contents = index.fields["contents"]
         self._docids = index.docids()
         self._impacts: dict[str, np.ndarray] = {}
+        self._bm25_doc_len: np.ndarray | None = None  # 只供 verify 的診斷（with_bm25_doc_len）
 
     # ---------- 委派給索引 ----------
 
@@ -69,11 +70,21 @@ class RankEngine:
         """CONTRACTS §6 `bm25`：idf(t) · tf·(k1+1) / (tf + k1·(1 − b + b·len/avglen))，在 contents 上。"""
         c = self._contents
         tf = c.post_tf.astype(np.float64)
-        length = c.doc_len[c.post_doc].astype(np.float64)
+        doc_len = c.doc_len if self._bm25_doc_len is None else self._bm25_doc_len
+        length = doc_len[c.post_doc].astype(np.float64)
         avglen = self.collection_stats("contents").avg_len
         norm = 1 - self.b + self.b * length / avglen
         idf = self._idf_bm25()[self._postings_term()]
         return idf * tf * (self.k1 + 1) / (tf + self.k1 * norm)
+
+    def with_bm25_doc_len(self, doc_len: np.ndarray) -> "RankEngine":
+        """回傳另一個引擎：bm25 的長度正規化改用 doc_len（avglen 仍用正確值）。
+
+        只供 T02-06 的診斷：代入 Lucene 有損編碼後的文件長度，確認與 Pyserini 的差異來源。
+        """
+        other = RankEngine(self.index, self.k1, self.b, self.field_weights)
+        other._bm25_doc_len = np.asarray(doc_len)
+        return other
 
     def impact(self, model: str) -> np.ndarray:
         """model 的 impact 陣列（與 contents postings 對齊）；第一次呼叫時計算並快取。"""

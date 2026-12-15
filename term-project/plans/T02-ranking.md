@@ -75,6 +75,8 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **CI 跳過**：CI 只執行 `uv sync --locked`（只裝 dev 分組）。`verify.test.py` 中，純 Python 的比對函式一律測試；需要 Pyserini 的案例加 `@unittest.skipUnless(find_spec("pyserini") and shutil.which("java"), …)`（用 `find_spec` 判斷，不 import，避免觸發 jnius）。
 - **D-15 門檻**（WANDS 480 query 的平均值）：top-10 重疊 ≥ 0.90、top-100 重疊 ≥ 0.90、Kendall τ ≥ 0.80、|ΔnDCG@10| ≤ 0.01。fixture 上預期名次完全相同（同分除外）。
 - **未達門檻**：`verify` 只標示「達到／未達」，不當成失敗（exit code 0）；依 AGENTS 停下調查（先排除 `analyze()` 不一致與實作錯誤），回報結果；報告寫明差異來源。
+- **與計畫的差異**：Pyserini API 的分數四捨五入到 4 位並以 1e-6 錯開同分，同分資訊會消失，所以比對改用同一 Pyserini 索引上 Lucene `BM25Similarity` 的原始分數（× (k1+1)），並檢查 Pyserini API 的名次與它一致；門檻值放在 config `[verify]`。
+- **結果**：WANDS 四項皆達 D-15（top-10 0.955、top-100 0.980、τ 0.943、ΔnDCG@10 +0.0005）；代入 Lucene 編碼長度後三項皆為 1.000（DECISIONS D-15 2026-12-15）。
 - **DoD 驗證**：fixture 上可建索引並查詢（有 Java 的機器）；WANDS 上的結果與差異來源寫入 DECISIONS，明確寫出是否達到門檻；未達 → 依 AGENTS 停下回報。
 
 ## 5. T02-07 Baseline 健全性檢查

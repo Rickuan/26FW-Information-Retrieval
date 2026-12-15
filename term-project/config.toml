@@ -44,6 +44,14 @@ binary_threshold = 1
 
 [demo]                                  # Web demo（T03-01）；框架依 D-29（⏳）
 
+[verify]                                # T02-06 Pyserini 比對（D-15）：WANDS 480 個 query 的平均值；未達只標示、不當成失敗
+top10_overlap_min = 0.90
+top100_overlap_min = 0.90
+kendall_tau_min = 0.80
+ndcg10_delta_max = 0.01
+dir = "output/eval/verify"
+threads = 8                             # Pyserini 建索引與 batch_search 的執行緒數
+
 [env]                                   # `env` 子命令：低於門檻時 WARN（只是提醒，不擋流程）
 ram_warn_gb = 8.0
 disk_warn_gb = 5.0
