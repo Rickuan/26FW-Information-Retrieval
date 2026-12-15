@@ -1,0 +1,201 @@
+"""`qe_ir/rank.py` 測試（T02-03）：fixture 上 BM25 與 stub 一致、排序與截斷、open_engine("index")、`run` 子命令。"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+from collections import Counter
+import io
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from qe_ir import api, runs
+from qe_ir.config import Config
+from qe_ir.index import Index
+from qe_ir.rank import RankEngine
+from qe_ir.stub import StubEngine
+from qe_ir.testing import (TOL, EngineContract, fixture_path, fixture_weighted_queries, load_corpus, load_queries,
+                           reference_engine, test_config)
+
+FIXTURE_CORPUS = fixture_path("processed", "corpus.jsonl")
+
+
+def fixture_engine() -> RankEngine:
+    return api.open_engine("index", corpus_path=FIXTURE_CORPUS, cfg=test_config())
+
+
+class Bm25MatchesStubTest(unittest.TestCase):
+    """fixture 上 BM25 分數與 stub 一致（≤ TOL）；契約測試的 bm25 版本（其他 model 於 T02-04）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine = fixture_engine()
+        cls.ref = reference_engine()
+        cls.queries = fixture_weighted_queries()
+
+    def test_scores_match_stub(self) -> None:
+        for q in self.queries:
+            with self.subTest(query=q):
+                got, want = self.engine.search(q, "bm25"), self.ref.search(q, "bm25")
+                self.assertEqual([d for d, _ in got], [d for d, _ in want])  # 名次也相同
+                for (_, g), (_, w) in zip(got, want):
+                    self.assertAlmostEqual(g, w, delta=TOL)
+
+    def test_format_and_order(self) -> None:
+        for q in self.queries:
+            res = self.engine.search(q, "bm25")
+            self.assertEqual(res, sorted(res, key=api.sort_key))
+            self.assertTrue(all(isinstance(d, str) and isinstance(s, float) and s > 0 for d, s in res))
+
+    def test_k_is_prefix(self) -> None:
+        for q in self.queries:
+            full = self.engine.search(q, "bm25")
+            for k in range(1, len(full) + 2):
+                self.assertEqual(self.engine.search(q, "bm25", k=k), full[:k])
+
+    def test_linear_in_query_weights(self) -> None:
+        s1, s2 = dict(self.engine.search({"red": 1.0}, "bm25")), dict(self.engine.search({"sofa": 2.0}, "bm25"))
+        both = dict(self.engine.search({"red": 1.0, "sofa": 2.0}, "bm25"))
+        for d in set(s1) | set(s2):
+            self.assertAlmostEqual(both[d], s1.get(d, 0) + s2.get(d, 0), delta=TOL)
+        scaled = dict(self.engine.search({"red": 3.0, "sofa": 6.0}, "bm25"))
+        for d, s in both.items():
+            self.assertAlmostEqual(scaled[d], 3 * s, delta=TOL)
+
+    def test_ties_and_edge_cases(self) -> None:
+        order = [d for d, _ in self.engine.search({"pillow": 1.0}, "bm25")]
+        self.assertLess(order.index("100"), order.index("21"))  # 同分 → docid 字串升冪
+        self.assertEqual(self.engine.search({}, "bm25"), [])
+        self.assertEqual(self.engine.search({"no-such-term-xyz": 1.0}, "bm25"), [])
+        self.assertEqual(self.engine.search({"red": 0.0}, "bm25"), [])
+        for bad in ({"red": -0.1}, {"red": math.nan}, {"red": math.inf}, {"": 1.0}):
+            with self.assertRaises(ValueError):
+                self.engine.search(bad, "bm25")
+        for bad_k in (0, -1, 1.5):
+            with self.assertRaises(ValueError):
+                self.engine.search({"red": 1.0}, "bm25", k=bad_k)
+        with self.assertRaises(ValueError):
+            self.engine.search({"red": 1.0}, "bm99")
+
+    def test_search_text(self) -> None:
+        for q in load_queries():
+            self.assertEqual(self.engine.search_text(q["query"], "bm25"),
+                             self.engine.search(dict(Counter(api.analyze(q["query"]))), "bm25"))
+
+    def test_deterministic(self) -> None:
+        q = self.queries[1]
+        self.assertEqual(self.engine.search(q, "bm25"), self.engine.search(q, "bm25"))
+
+    def test_other_models_not_yet(self) -> None:
+        for model in ("vsm", "bm25f_a", "bm25f_b"):
+            with self.assertRaises(NotImplementedError):
+                self.engine.search({"red": 1.0}, model)
+
+
+class TopKTiesTest(unittest.TestCase):
+    """第 k 名附近大量同分：截斷前的候選必須包含所有同分文件，再依 docid 字串排序。"""
+
+    def test_many_ties_at_cutoff(self) -> None:
+        docs = [{"id": str(i), "name": "oak table", "class": "", "category": "", "description": "", "features": ""}
+                for i in range(30)]
+        docs += [{"id": "x", "name": "oak table oak", "class": "", "category": "", "description": "", "features": ""}]
+        for d in docs:
+            d["contents"] = "\n".join(d[f] for f in api.FIELDS)
+        cfg = test_config()
+        engine = RankEngine(Index.build(docs), cfg.get("rank", "k1"), cfg.get("rank", "b"),
+                            cfg.get("rank", "field_weights"))
+        ref = StubEngine(
+            docs, cfg.get("rank", "k1"), cfg.get("rank", "b"), cfg.get("rank", "field_weights"))
+        q = {api.analyze("table")[0]: 1.0}  # 索引詞（stem 後的 tabl），不是原文
+        self.assertEqual(len(engine.search(q, "bm25")), 31)
+        for k in (1, 2, 5, 12, 31, 100):
+            with self.subTest(k=k):
+                got = engine.search(q, "bm25", k=k)
+                self.assertEqual([d for d, _ in got], [d for d, _ in ref.search(q, "bm25", k=k)])
+        # 30 篇同分：依字串排序 "0" < "1" < "10" < "11" …
+        self.assertEqual([d for d, _ in engine.search(q, "bm25", k=4)], ["0", "1", "10", "11"])
+
+
+class OpenEngineTest(unittest.TestCase):
+    def test_in_memory_and_from_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = copy.deepcopy(test_config().data)
+            data["index"]["dir"] = str(Path(tmp) / "indexes")
+            cfg = Config(data, test_config().root)
+            with self.assertRaises(FileNotFoundError):
+                api.open_engine("index", cfg=cfg)
+            from qe_ir.index import build_from_corpus, default_index_dir
+
+            build_from_corpus(FIXTURE_CORPUS, cfg).save(default_index_dir(cfg, api.analyzer_ver()))
+            disk = api.open_engine("index", cfg=cfg)
+            mem = api.open_engine("index", corpus_path=FIXTURE_CORPUS, cfg=cfg)
+            self.assertEqual(disk.analyzer_ver, api.analyzer_ver())
+            for q in fixture_weighted_queries():
+                self.assertEqual(disk.search(q, "bm25"), mem.search(q, "bm25"))
+
+    def test_unknown_kind(self) -> None:
+        with self.assertRaises(ValueError):
+            api.open_engine("lucene", cfg=test_config())
+
+
+class RunCommandTest(unittest.TestCase):
+    def test_run_on_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(model="bm25", variant=None, queries=fixture_path("processed", "queries.tsv"),
+                                      corpus=FIXTURE_CORPUS, out_dir=Path(tmp), grid=False)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(runs.run(args), 0)
+            path = Path(tmp) / "wands__bm25__none__base.trec"
+            self.assertIn("p95", out.getvalue())
+            self.assertEqual(runs.validate_run(path, depth=1000), [])
+            meta = runs.read_meta(path)
+            self.assertEqual(meta["analyzer_ver"], api.analyzer_ver())
+            self.assertEqual(meta["extra"]["model"], "bm25")
+            self.assertLessEqual({"total_s", "p50_ms", "p95_ms"}, set(meta["extra"]["timing"]))
+            ref = reference_engine()
+            got = runs.read_run(path)
+            for q in load_queries():
+                want = ref.search_text(q["query"], "bm25")
+                self.assertEqual([d for d, _ in got.get(q["qid"], [])], [d for d, _ in want])
+                for (_, g), (_, w) in zip(got.get(q["qid"], []), want):
+                    self.assertAlmostEqual(g, w, delta=1e-6)  # run 檔寫 6 位小數
+
+    def test_default_variant(self) -> None:
+        w = test_config().get("rank", "field_weights")
+        self.assertEqual(runs.default_variant("bm25", w), "base")
+        self.assertEqual(runs.default_variant("bm25f_a", w), "w32211")
+
+    def test_requires_model(self) -> None:
+        args = argparse.Namespace(model=None, variant=None, queries=None, corpus=None, out_dir=None, grid=False)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(runs.run(args), 2)
+            self.assertEqual(runs.run(argparse.Namespace(**{**vars(args), "grid": True})), 2)
+
+
+_SEARCH = "所有 model 的 search（T02-04）"
+_EXPLAIN = "explain（T02-05）"
+
+
+class RankContractTest(EngineContract, unittest.TestCase):
+    """CONTRACTS §5 契約測試；逐 model 的項目在 T02-04、explain 在 T02-05 取消 skip。"""
+
+    def make_engine(self):
+        return fixture_engine()
+
+    for _name in ("test_search_format_and_order", "test_search_matches_reference", "test_search_k_is_prefix",
+                  "test_search_is_linear_in_query_weights", "test_search_ties_break_by_docid",
+                  "test_search_edge_cases", "test_search_is_deterministic", "test_search_text_equals_search_on_tf"):
+        locals()[_name] = unittest.skip(_SEARCH)(lambda self: None)
+    for _name in ("test_explain_sums_to_search_score", "test_explain_fields_by_model", "test_explain_non_matching_doc"):
+        locals()[_name] = unittest.skip(_EXPLAIN)(lambda self: None)
+    del _name
+
+
+if __name__ == "__main__":
+    unittest.main()

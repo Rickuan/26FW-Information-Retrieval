@@ -8,7 +8,7 @@ Run 檔：`output/runs/{run_name}.trec`，每行 `qid Q0 docid rank score tag`�
 
 Run meta：`output/runs/{run_name}.meta.json`，欄位見 `META_KEYS`。
 
-`run` 子命令（排序模型 run、`--grid`）由 T02-03、T04-03 實作；目前沒有 run()，main.py 回報「尚未實作」。
+`run` 子命令：排序模型 run（T02-03）；`--grid` 讀 `[[experiments]]`（T04-03，尚未實作）。
 """
 
 from __future__ import annotations
@@ -313,3 +313,85 @@ def read_meta(run_file: Path | str) -> dict[str, Any]:
     if errors:
         raise RunFormatError(f"{path} 不合格：" + "；".join(errors))
     return meta
+
+
+# ---------- `run` 子命令（T02-03） ----------
+
+HELP = "排序模型 run：以正式引擎檢索 queries，寫出 TREC run 與 meta（--grid 於 T04-03）"
+
+
+def default_variant(model: str, field_weights: Mapping[str, float]) -> str:
+    """CONTRACTS §4 的 variant：vsm、bm25 為 `base`；bm25f_* 為 `w` + 欄位權重（依 api.FIELDS 順序，例 w32211）。"""
+    if model.startswith("bm25f"):
+        return "w" + "".join(f"{field_weights[f]:g}".replace(".", "p") for f in api.FIELDS)
+    return "base"
+
+
+def add_arguments(parser) -> None:
+    parser.add_argument("--model", choices=api.MODELS, required=False, help="排序模型（CONTRACTS §6）")
+    parser.add_argument("--variant", default=None, help="run 名稱的 variant（預設：vsm／bm25 為 base，bm25f 為 w+權重）")
+    parser.add_argument("--queries", type=Path, default=None, help="queries.tsv（預設 [data] processed_dir/queries.tsv）")
+    parser.add_argument("--corpus", type=Path, default=None,
+                        help="在記憶體中由此 corpus 建索引（預設載入 [index] dir 下的索引）")
+    parser.add_argument("--out-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
+    parser.add_argument("--grid", action="store_true", help="依 [[experiments]] 執行（T04-03，尚未實作）")
+
+
+def run(args) -> int:
+    import sys
+    import time
+
+    import numpy as np
+
+    from qe_ir.config import load_config
+    from qe_ir.data import read_queries
+    from qe_ir.index import default_index_dir
+
+    if args.grid:
+        print("run --grid 尚未實作（T04-03）", file=sys.stderr)
+        return 2
+    if not args.model:
+        print("請指定 --model", file=sys.stderr)
+        return 2
+    cfg = load_config()
+    queries_path = args.queries or cfg.path("data", "processed_dir") / "queries.tsv"
+    weights = cfg.get("rank", "field_weights")
+    run_name = f"{cfg.get('data', 'dataset')}__{args.model}__none__{args.variant or default_variant(args.model, weights)}"
+    check_run_name(run_name)
+    depth = cfg.get("output", "depth")
+
+    t0 = time.perf_counter()
+    engine = api.open_engine("index", corpus_path=args.corpus, cfg=cfg)
+    t_load = time.perf_counter() - t0
+    queries = read_queries(queries_path)
+    engine.search({"__warmup__": 1.0}, args.model, k=1)  # impact 陣列在此計算，不算進 query 延遲
+    t_impact = time.perf_counter() - t0 - t_load
+    results, latency = {}, []
+    for q in queries:
+        s = time.perf_counter()
+        results[q["qid"]] = engine.search_text(q["query"], args.model, k=depth)
+        latency.append(time.perf_counter() - s)
+    lat = np.asarray(latency) * 1000
+    timing = {"load_s": round(t_load, 3), "impact_s": round(t_impact, 3), "queries": len(queries),
+              "total_s": round(float(lat.sum()) / 1000, 3), "p50_ms": round(float(np.percentile(lat, 50)), 3),
+              "p95_ms": round(float(np.percentile(lat, 95)), 3), "max_ms": round(float(lat.max()), 3)}
+
+    out = run_path(args.out_dir or cfg.path("paths", "runs_dir"), run_name)
+    write_run(out, results, run_name, depth)
+    if args.corpus is not None:
+        inputs, index_info = [queries_path, args.corpus], {"in_memory_from": str(args.corpus)}
+    else:
+        index_dir = default_index_dir(cfg, engine.analyzer_ver)
+        inputs = [queries_path, index_dir / "meta.json"]
+        index_info = {"dir": str(index_dir), "corpus_sha256": engine.index.meta.get("corpus", {}).get("sha256")}
+    meta = build_meta(run_name, cfg.data, cfg.get("output", "seed"), engine.analyzer_ver, inputs, root=cfg.root,
+                      extra={"model": args.model, "qe": "none", "k1": engine.k1, "b": engine.b,
+                             "field_weights": engine.field_weights, "depth": depth, "index": index_info,
+                             "timing": timing})
+    write_meta(out, meta)
+    empty = sum(1 for r in results.values() if not r)
+    print(f"已寫出 {out}（{len(queries)} 個 query，{empty} 個沒有結果）")
+    print(f"載入 {timing['load_s']} s、impact {timing['impact_s']} s；{len(queries)} 個 query 共 {timing['total_s']} s、"
+          f"p50 {timing['p50_ms']} ms、p95 {timing['p95_ms']} ms、max {timing['max_ms']} ms")
+    return 0
+

@@ -1,7 +1,7 @@
 # 引擎介面（API）
 
 > 給成員 B：Rocchio、RM3、LLM 後處理、composer、評估與分析只透過本文件的介面存取索引與文字處理（CONTRACTS §5）。規格以 [CONTRACTS](CONTRACTS.md) 為準；本文件說明怎麼呼叫。
-> 目前提供 fixture 上的 **stub 引擎**（T00-03）；正式引擎完成後（T02-05）以同一組介面提供，呼叫端不用改。
+> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。正式引擎目前只支援 `bm25`，`vsm`、`bm25f_a`、`bm25f_b` 於 T02-04 加入，`explain` 於 T02-05 加入；呼叫端不用改。
 
 ## 快速開始
 
@@ -30,7 +30,7 @@ engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的�
 | 介面 | 呼叫方式 | 對應 CONTRACTS §5 |
 |---|---|---|
 | 斷詞 | `api.analyze(text)`、`api.analyzer_ver()` | `analyze` |
-| 取得引擎 | `api.open_engine(kind="stub", corpus_path=None, cfg=None)` | — |
+| 取得引擎 | `api.open_engine(kind="stub", corpus_path=None, cfg=None)`；`kind` 為 `"stub"` 或 `"index"` | — |
 | 檢索 | `engine.search(query, model, k=1000)` | `search` |
 | 文字檢索 | `engine.search_text(text, model, k=1000)` | `search_text` |
 | 文件向量 | `engine.doc_vector(docid, field="contents")` | `doc_vector` |
@@ -58,11 +58,18 @@ engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的�
 
 ## `api.open_engine(kind="stub", corpus_path=None, cfg=None) -> Engine`
 
-- `kind`：目前只有 `"stub"`；正式引擎在 T02-02～T02-05 加入。
-- `corpus_path`：corpus.jsonl（CONTRACTS §2 格式）；`None` 時用 fixture 的 `processed/corpus.jsonl`。
-- `cfg`：`qe_ir.config.Config`；`None` 時讀 `config.toml`（加上 `config.local.toml` 覆寫）。k1、b、欄位權重取自 `[rank]`。
+- `kind`：`"stub"`（預設）或 `"index"`（正式引擎，D-33）。
+- `corpus_path`：corpus.jsonl（CONTRACTS §2 格式）。
+  - `"stub"`：`None` 時用 fixture 的 `processed/corpus.jsonl`。
+  - `"index"`：`None` 時**載入磁碟上的索引** `[index] dir/{dataset}/{analyzer_ver}/`（不存在時 raise `FileNotFoundError`，請先執行 `uv run python src/main.py index build`）；有給時在記憶體中由該 corpus 建索引（測試、fixture 用，不寫入磁碟）。
+- `cfg`：`qe_ir.config.Config`；`None` 時讀 `config.toml`（加上 `config.local.toml` 覆寫）。k1、b、欄位權重取自 `[rank]`；analyzer 取自 `[analyze]`。
 
-stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要拿它跑 WANDS。
+stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要拿它跑 WANDS；WANDS 請用 `open_engine("index")`（載入約 0.3 s）。
+
+```python
+engine = api.open_engine("index")                                   # WANDS（需先 index build）
+engine = api.open_engine("index", corpus_path=fixture_path("processed", "corpus.jsonl"))  # fixture，在記憶體中建
+```
 
 ## `engine.search(query, model, k=1000) -> list[tuple[str, float]]`
 

@@ -155,13 +155,18 @@ def open_engine(kind: str = "stub", corpus_path: Path | str | None = None, cfg: 
     """建立引擎。
 
     Args:
-        kind: "stub"（fixture 上的暴力法參考實作）；正式引擎於 T02-02～T02-05 加入。
-        corpus_path: corpus.jsonl；None 時用 fixture（`<fixtures_dir>/processed/corpus.jsonl`）。
+        kind: "stub"（fixture 上的暴力法參考實作）或 "index"（正式引擎 `qe_ir.rank.RankEngine`，D-33）。
+        corpus_path: corpus.jsonl。stub：None 時用 fixture（`<fixtures_dir>/processed/corpus.jsonl`）。
+            index：None 時載入磁碟索引 `[index] dir/{dataset}/{analyzer_ver}/`；有給時在記憶體中建索引。
         cfg: `qe_ir.config.Config`；None 時讀 config.toml（k1、b、欄位權重取自 [rank]）。
     """
     from qe_ir.config import get_config
 
     cfg = cfg if cfg is not None else get_config()
+    if kind == "index":
+        from qe_ir.rank import open_index_engine
+
+        return open_index_engine(corpus_path, cfg)
     if corpus_path is None:
         corpus_path = cfg.path("paths", "fixtures_dir") / "processed" / "corpus.jsonl"
     if kind == "stub":
@@ -173,4 +178,4 @@ def open_engine(kind: str = "stub", corpus_path: Path | str | None = None, cfg: 
             b=cfg.get("rank", "b"),
             field_weights=cfg.get("rank", "field_weights"),
         )
-    raise ValueError(f"未知的引擎種類 {kind!r}；目前只有 'stub'")
+    raise ValueError(f"未知的引擎種類 {kind!r}；可用：'stub'、'index'")

@@ -61,6 +61,8 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **預估**：原型以純 Python dict 跑 480 個 query 要 64 s（p50 114 ms、p95 386 ms）；numpy 版本預估 **< 10 s**（含 analyze），QE 的長 query（30–50 詞）每個 < 50 ms。實測值於 T04-04 記錄。
 - **DoD 驗證**：`rank.test.py` 在 fixture 上逐 query 比對 BM25 與 stub（≤ 1e-6）、決定性、k 截斷；WANDS 上產出 run 並以 `runs.read_run` 驗證格式。idf 已於 D-13 定案，不需要另記。
 - **實測**：實作後在 WANDS 上量測 480 個 query 的總時間與 p50／p95（含 analyze、不含載入索引；另記載入時間），寫進 PR 描述與完成回報。
+- **實測結果（`a2-e6fa669f1b33`）**：載入 0.79 s、BM25 impact 0.13 s；480 個 query 共 0.39 s、p50 0.79 ms、p95 1.09 ms、max 18 ms（原型純 Python 為 64 s）。ranx 粗算 nDCG@10 0.709、Recall@100 0.380、MAP 0.574；query 383（`minnestrista`）沒有任何命中。
+- **與計畫的差異**：`search_text` 提前在 T02-03 實作（`run` 子命令需要），契約測試仍於 T02-04 起驗收；numpy 應在 T02-02 宣告，補於本 task（D-32）。
 
 ## 4. T02-06 Pyserini 驗證
 

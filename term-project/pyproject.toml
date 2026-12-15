@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 # core：主引擎與資料處理（CONTRACTS §1）
 dependencies = [
     "nltk>=3.10.4",
+    "numpy>=2.5.5",  # 索引 CSR 與向量化計分（T02-02、T02-03；D-32）
     "pandas>=3.0",  # 讀 WANDS CSV，比照官方 read_dataset.ipynb（T01-01）
 ]
 
@@ -16,4 +17,6 @@ dependencies = [
 verify = []  # Pyserini 驗證（T02-06）；待 D-14 確認 Java 可用後加入 pyserini
 llm = []     # LLM client（T05-01，成員 B）；待 D-17 選定供應商
 web = []     # Web demo（T03-01）；待 D-29 選定框架
-dev = []     # 開發與健全性檢查（例：ranx，T02-07、T06-02）；需要時再加入
+dev = [
+    "ranx>=0.3.21",  # 健全性檢查與評估參考值（T02-03、T02-07、T04-01、T06-02；D-32）；CI 會安裝
+]
