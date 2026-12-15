@@ -77,3 +77,4 @@
 | 2026-12-15 | D-32 | numpy 放 core（索引 CSR 與向量化計分；原本已透過 pandas 間接安裝）；pyserini 放 verify（依賴達數 GB，不進 CI）；ranx 放 dev（T02-07、T04-01 替代品、B 的 T06-02 參考值） | 原型實測純 Python 跑 480 個 query 需 64 s，QE 長 query 更慢；numpy 預先計算分數可大幅縮短 |
 | 2026-12-15 | D-33 | API.md 新增 `open_engine("index")`（T02-03 實作時先改 API.md 與契約測試）；預設仍為 `"stub"` | 正式引擎需要入口；只新增 kind，呼叫端不需修改；契約修改於 PR 告知 B（同 D-30） |
 | 2026-12-15 | D-10 | （補充，T02-01 實作）(1) `analyze()` 只接受原始文字，不得對它的輸出再呼叫一次：Porter 不冪等（`farmhouse` → `farmhous` → `farmhou`，WANDS 約 2% 詞彙），Rocchio／RM3 直接使用索引詞，LLM 擴展只對 `raw` 分析一次（API.md）；(2) 單位詞 `feet`、`ft`、`inches` 不論前面有沒有數字都轉成 `foot`／`inch`，英寸、英尺的所有寫法最後只剩 `inch`、`foot`；(3) `d`、`m` 為 nltk 停用詞，不拆開（`5m` 保持一個 token）；`analyzer_ver` 改為 `a2-…`（規則版號 2） | query 的 `6 feet` 要對到文件的 `6 foot`；`stemming = false` 時 `inches` 也要對到 `inch`；重複分析會讓擴展詞對不上索引詞 |
+| 2026-12-15 | D-10 | （已知限制）`A/V` 這類以 `/` 分開的縮寫不特別處理：`a` 是 nltk 停用詞，`A/V Component Shelving` → `v compon shelv`；不改規則版號 | 影響範圍只有少數 category 層名；為此新增特例規則不划算 |

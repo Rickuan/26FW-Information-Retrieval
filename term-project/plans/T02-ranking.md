@@ -49,6 +49,7 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **`doc_vector`**：讀 forward CSR；**`collection_stats`**：df、cf、total_terms、avg_len 在 build 時算好；欄位空白的文件也算進 N（同 stub）。
 - **子命令**：`index build [--corpus …]`、`index info`。測試與 fixture 在記憶體中建索引，不寫入 `output/`。
 - **預估**（原型實測，單一行程）：analyze 約 25 s、倒排約 10 s，轉 numpy 加存檔總計約 **1 分鐘**；建索引 RSS 峰值約 **1.2–1.5 GB**；42,994 篇、660 萬 token、詞彙約 5.8 萬；磁碟約 80 MB（未壓縮）；載入約 1–2 s、常駐約 300–500 MB。
+- **實測（WANDS，`a2-e6fa669f1b33`）**：建索引含存檔 15.6 s、RSS 峰值 737 MiB、磁碟 163 MiB（未壓縮 npz；contents 4.84M postings，forward 與 inverted 各存一份 int32，比預估大一倍，`output/` 不進版控所以不壓縮）、詞彙 58,387；載入 0.33 s；42,994 篇的 contents 向量全部等於 `analyze(contents)`。
 - **DoD 驗證**：fixture 上每個欄位的 df、cf、`doc_vector`、`collection_stats` 與 stub 完全相等；save → load round-trip 後全部相等；`meta.json` 記錄 `analyzer_ver`；`EngineContract` 子類別中 doc_vector／collection_stats 的測試通過（search／explain 暫時 skip）。
 
 ## 3. T02-03 BM25 + `search()` + baseline run
