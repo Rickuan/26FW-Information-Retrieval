@@ -1,7 +1,7 @@
 # 引擎介面（API）
 
 > 給成員 B：Rocchio、RM3、LLM 後處理、composer、評估與分析只透過本文件的介面存取索引與文字處理（CONTRACTS §5）。規格以 [CONTRACTS](CONTRACTS.md) 為準；本文件說明怎麼呼叫。
-> 目前提供 fixture 上的 **stub 引擎**（T00-03）；正式引擎完成後（T02-05）以同一組介面提供，呼叫端不用改。
+> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。兩者實作本文件的全部介面（四個 model、`explain`），通過同一組契約測試（`qe_ir.testing.EngineContract`），fixture 上分數一致（誤差 ≤ 1e-6）；換引擎時呼叫端不用改。
 
 ## 快速開始
 
@@ -13,15 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # 測試檔的匯
 from qe_ir import api
 
 engine = api.open_engine("stub")            # fixture 的 10 篇文件；k1、b、欄位權重取自 config.toml [rank]
+# WANDS：engine = api.open_engine("index")    # 正式引擎，載入 index build 建好的索引（README 快速開始）
 
-api.analyze("Red Velvet Sofa")              # ['red', 'velvet', 'sofa']
+api.analyze("Red Velvet Sofas")             # ['red', 'velvet', 'sofa']
 engine.search_text("red sofa", "bm25", k=3)
-# [('25', 3.468008...), ('3', 3.465847...), ('41', 1.330818...)]
+# [('25', 3.770929...), ('3', 3.736135...), ('41', 1.431177...)]
 
 engine.search({"red": 0.25, "sofa": 0.5, "velvet": 0.25}, "bm25", k=3)   # 加權 query（composer 的輸出）
 engine.doc_vector("3", "name")              # {'red': 1, 'velvet': 1, 'sofa': 1}
 st = engine.collection_stats()              # contents 欄位的 N、df、cf、總詞數、平均長度
-st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.02681...)
+st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.05479...)
 engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的分數拆解
 ```
 
@@ -30,7 +31,7 @@ engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的�
 | 介面 | 呼叫方式 | 對應 CONTRACTS §5 |
 |---|---|---|
 | 斷詞 | `api.analyze(text)`、`api.analyzer_ver()` | `analyze` |
-| 取得引擎 | `api.open_engine(kind="stub", corpus_path=None, cfg=None)` | — |
+| 取得引擎 | `api.open_engine(kind="stub", corpus_path=None, cfg=None)`；`kind` 為 `"stub"` 或 `"index"` | — |
 | 檢索 | `engine.search(query, model, k=1000)` | `search` |
 | 文字檢索 | `engine.search_text(text, model, k=1000)` | `search_text` |
 | 文件向量 | `engine.doc_vector(docid, field="contents")` | `doc_vector` |
@@ -46,18 +47,30 @@ engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的�
 **全系統唯一的文字處理**。擴展詞、回饋文件的詞、LLM 輸出的詞都必須經過它，否則會和索引的詞彙對不上（CONTRACTS §9-1）。
 
 - 回傳 token 清單，保留順序與重複（要 tf 就自己 `Counter`）。空字串回傳 `[]`。
-- 目前是 stub 的簡易版：轉小寫，取連續的字母數字（含 `é` 等 Unicode 字母；底線與標點都是分隔）。例：`"A/V Component"` → `['a', 'v', 'component']`。
-- 正式版在 T02-01（D-10，可能加入 stemming、停用詞），屆時同一個函式會換成正式版。**不要依賴目前的輸出細節**，例如不要寫死 `"sofas"` 不會被 stem。
+- **只接受原始文字，不得對它的輸出再呼叫一次**。Porter 不是冪等的：`analyze("farmhouse")` → `['farmhous']`，但 `analyze("farmhous")` → `['farmhou']`；WANDS 約 2% 的詞彙會這樣改變，有些甚至變成停用詞而消失（`ups` → `up` → `[]`）。因此：
+  - Rocchio／RM3 的擴展詞取自 `doc_vector`／`collection_stats`，本身就是索引詞，**直接使用**，不要再過 `analyze()`。
+  - LLM 擴展詞：對 LLM 的原始輸出（`raw`）呼叫一次 `analyze()`。
+  - UI 高亮：對商品原文呼叫 `analyze()`，再和 query 的詞比對；不要反過來分析詞。
+- 規則（D-10，細節見 `src/qe_ir/analyze.py` docstring）：去重音（`décor` → `decor`）、轉小寫；英寸與英尺的各種寫法正規化為 `inch`、`foot`（`36"`、`36 ''`、`36 in`、`36 inches` → `36 inch`；`5'`、`5 ft.`、`6 feet` → `foot`；`3 in 1` 的 `in` 不轉換）；黏在一起的 `18x18`、`7qt` 拆開，型號（`e12`、`w003096809`）不拆；小數 `72.5` 與分數 `3/4` 為單一 token，連字號、`/`、`|`、`:` 為分隔；nltk 英文停用詞；Porter stemming。例：`'fawkes 36" blue vanity'` → `['fawk', '36', 'inch', 'blue', 'vaniti']`。
+- 設定在 `config.toml` 的 `[analyze]`（`stemming`、`stopwords`、`units`）；設定或規則一改，`analyzer_ver` 就改變。
+- nltk 停用詞資料不存在時會自動下載一次；離線無法下載時 raise `RuntimeError`，請執行 `uv run python -m nltk.downloader stopwords`。
 
-`api.analyzer_ver() -> str`：目前 analyzer 設定的 hash（例 `"stub-e48d648b7976"`）。寫 expansion 檔時填入 `meta.analyzer_ver`；版本不同的擴展檔視為失效（CONTRACTS §3）。
+`api.analyzer_ver() -> str`：目前 analyzer 設定與規則版本的 hash（例 `"a2-e6fa669f1b33"`）。寫 expansion 檔時填入 `meta.analyzer_ver`；版本不同的擴展檔視為失效（CONTRACTS §3）。
 
 ## `api.open_engine(kind="stub", corpus_path=None, cfg=None) -> Engine`
 
-- `kind`：目前只有 `"stub"`；正式引擎在 T02-02～T02-05 加入。
-- `corpus_path`：corpus.jsonl（CONTRACTS §2 格式）；`None` 時用 fixture 的 `processed/corpus.jsonl`。
-- `cfg`：`qe_ir.config.Config`；`None` 時讀 `config.toml`（加上 `config.local.toml` 覆寫）。k1、b、欄位權重取自 `[rank]`。
+- `kind`：`"stub"`（預設）或 `"index"`（正式引擎，D-33）。
+- `corpus_path`：corpus.jsonl（CONTRACTS §2 格式）。
+  - `"stub"`：`None` 時用 fixture 的 `processed/corpus.jsonl`。
+  - `"index"`：`None` 時**載入磁碟上的索引** `[index] dir/{dataset}/{analyzer_ver}/`（不存在時 raise `FileNotFoundError`，請先執行 `uv run python src/main.py index build`）；有給時在記憶體中由該 corpus 建索引（測試、fixture 用，不寫入磁碟）。
+- `cfg`：`qe_ir.config.Config`；`None` 時讀 `config.toml`（加上 `config.local.toml` 覆寫）。k1、b、欄位權重取自 `[rank]`；analyzer 取自 `[analyze]`。
 
-stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要拿它跑 WANDS。
+stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要拿它跑 WANDS；WANDS 請用 `open_engine("index")`（載入約 0.3 s）。
+
+```python
+engine = api.open_engine("index")                                   # WANDS（需先 index build）
+engine = api.open_engine("index", corpus_path=fixture_path("processed", "corpus.jsonl"))  # fixture，在記憶體中建
+```
 
 ## `engine.search(query, model, k=1000) -> list[tuple[str, float]]`
 
@@ -82,7 +95,7 @@ stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要
 
 ```python
 engine.search({"pillow": 1.0}, "bm25")
-# [('100', 2.258694...), ('21', 2.258694...)]   # 100 與 21 內容相同 → 同分，依字串排序；其他文件不含 pillow
+# [('100', 2.159815...), ('21', 2.159815...), ('30', 1.187270...)]   # 100 與 21 內容相同 → 同分，依字串排序
 ```
 
 ## `engine.search_text(text, model, k=1000)`
@@ -118,7 +131,8 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 
 - `score` 與 `sum(i.contribution for i in items)` 都等於 `search` 給同一篇文件的分數（CONTRACTS §5）。
 - `field`：`vsm`、`bm25` 只有 `contents`；`bm25f_b` 為各欄位的 `w_f · BM25_f`；`bm25f_a` 先合併 tf 再飽和，本身不可加，因此依各欄位對 tf̃ 的貢獻**按比例分配**（加總仍等於分數）。
-- 文件不含任何 query 詞時：`score == 0.0`、`items == ()`。未知 docid → `KeyError`。
+- 文件不含任何 query 詞時：`score == 0.0`、`items == ()`。未知 docid → `KeyError`；未知 model 或不合法的 query → `ValueError`（同 `search`）。
+- `items` 依詞（字串）排序，同一詞內依欄位順序（`FIELDS`）；stub 與正式引擎的拆解逐項相同。正式引擎的拆解以純 Python 逐項重算，不依賴檢索用的向量化計算。
 
 ## 測試 helper（`qe_ir.testing`）
 
@@ -128,6 +142,8 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 | `load_corpus()`、`load_queries()`、`load_qrels()` | 讀 fixture 的 corpus、queries（`[{"qid","query","query_class"}]`）、qrels（`qid → docid → grade`） |
 | `load_expansions(method)` | 讀 `expansions/{method}__fixture.jsonl`（rocchio、rm3、llm） |
 | `reference_engine()` | fixture 上的 stub 引擎（不讀 `config.local.toml`） |
+| `fixture_vocabulary()` | fixture 索引（contents）的詞彙表 |
+| `regenerate_fixture_expansions(write=False)` | `analyzer_ver` 改變後重產假 expansion（見 [fixtures/README.md](../fixtures/README.md)） |
 | `test_config()` | 測試用設定（只讀 `config.toml`） |
 
 fixture 的內容見 [fixtures/README.md](../fixtures/README.md)。

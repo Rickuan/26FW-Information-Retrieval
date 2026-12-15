@@ -55,10 +55,13 @@ class StubSpecificTest(unittest.TestCase):
         self.assertEqual(stub.analyze("walnut tv stand 65 '' snake_case"), ["walnut", "tv", "stand", "65", "snake", "case"])
         self.assertTrue(stub.analyzer_ver().startswith("stub-"))
 
-    def test_api_analyze_delegates_to_stub(self) -> None:
-        # T02-01 之前 api.analyze 即 stub.analyze；T02-01 會改寫本測試
-        self.assertEqual(api.analyze("Red Sofa"), stub.analyze("Red Sofa"))
-        self.assertEqual(api.analyzer_ver(), stub.analyzer_ver())
+    def test_engine_uses_api_analyze(self) -> None:
+        # T02-01 起 api.analyze 為正式版（qe_ir.analyze）；stub 引擎預設跟著它斷詞，不再用簡易版
+        e = reference_engine()
+        self.assertEqual(e.analyzer_ver, api.analyzer_ver())
+        self.assertNotEqual(e.analyzer_ver, stub.analyzer_ver())
+        self.assertEqual(e.doc_vector("3", "name"), {t: api.analyze(e.docs["3"]["name"]).count(t)
+                                                     for t in api.analyze(e.docs["3"]["name"])})
 
     def test_duplicate_docid_rejected(self) -> None:
         doc = {"id": "1", **{f: "x" for f in api.ALL_FIELDS}}

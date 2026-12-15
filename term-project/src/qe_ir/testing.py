@@ -3,7 +3,9 @@
 - fixture 路徑：`fixtures_dir()`、`fixture_path(...)`，根目錄取自 config `[paths] fixtures_dir`。
 - fixture 讀取：`load_corpus()`、`load_queries()`、`load_qrels()`、`load_expansions(method)`。
 - `EngineContract`：CONTRACTS §5 介面契約測試（mixin）。任何引擎只要寫一個子類別、實作
-  `make_engine()`，就能跑同一組測試；結果會與 stub 參考實作逐一比對（誤差 ≤ `TOL`）：
+  `make_engine()`，就能跑同一組測試；結果會與 stub 參考實作逐一比對（誤差 ≤ `TOL`）。
+  它繼承 `IndexContract`（analyze、docids、doc_vector、collection_stats），再加上 search 與 explain；
+  只提供文件與統計、沒有 search／explain 的物件（例：`qe_ir.index.Index`）只繼承 `IndexContract`：
 
       class RankContractTest(EngineContract, unittest.TestCase):
           def make_engine(self):
@@ -99,10 +101,70 @@ def fixture_weighted_queries() -> list[dict[str, float]]:
     return out
 
 
+# ---------- 假 expansion 的重新產生（analyzer_ver 改變時，plans/T02-ranking.md §9） ----------
+
+EXPANSION_METHODS = ("rocchio", "rm3", "llm")
+
+
+def _normalized(weights: Counter[str] | dict[str, float]) -> dict[str, float]:
+    """去掉 0、正規化為總和 1、6 位小數、依 key 排序（CONTRACTS §1.1、§3）。"""
+    total = sum(weights.values())
+    return {t: round(w / total, 6) for t, w in sorted(weights.items()) if w > 0}
+
+
+def fixture_vocabulary() -> set[str]:
+    """fixture 索引（contents）的詞彙表：真實 Rocchio／RM3 的擴展詞取自 doc_vector，必定在其中。"""
+    return set(reference_engine().collection_stats("contents").df)
+
+
+def regenerate_expansion(rec: dict[str, Any], vocab: set[str] | None = None) -> dict[str, Any]:
+    """以目前的 `analyze()` 重算一筆假 expansion（`analyze()` 只作用在原始文字上，不重複呼叫）：
+
+    - `orig`：`analyze(query)` 的 tf，正規化。
+    - `expansion`：LLM 為 `analyze(raw)` 的 tf；Rocchio／RM3 的詞是索引詞，不經過 analyze，
+      直接保留在 fixture 詞彙表中的詞（不在其中的丟掉），重新正規化；全部被丟掉時 raise。
+    - `meta.analyzer_ver` 更新為目前版本；其餘欄位不變。
+    """
+    out = dict(rec)
+    out["orig"] = _normalized(Counter(api.analyze(rec["query"])))
+    if rec["method"] == "llm":
+        expansion: Counter[str] | dict[str, float] = Counter(api.analyze(rec["raw"]))
+    else:
+        vocab = fixture_vocabulary() if vocab is None else vocab
+        expansion = {t: w for t, w in rec["expansion"].items() if t in vocab}
+        if not expansion:
+            raise ValueError(f"{rec['method']} qid {rec['qid']} 的擴展詞都不在 fixture 詞彙表中，請手動改寫")
+    out["expansion"] = _normalized(expansion)
+    out["meta"] = {**rec["meta"], "analyzer_ver": api.analyzer_ver()}
+    return out
+
+
+def regenerate_fixture_expansions(write: bool = False) -> dict[str, list[dict[str, Any]]]:
+    """重算三份 `<fixtures>/expansions/{method}__fixture.jsonl`；write=True 時覆寫檔案。
+
+    重算是冪等的（Rocchio／RM3 的詞不再經過 analyze）：已是目前版本的檔案重算後不變，所以
+    testing.test.py 以「重算結果 = 檔案內容」偵測 analyzer 改變後忘了重產。手動重產（在 term-project/ 下）：
+
+        uv run python -c "import sys; sys.path.insert(0, 'src'); \\
+            from qe_ir.testing import regenerate_fixture_expansions as r; r(write=True)"
+    """
+    vocab = fixture_vocabulary()
+    out = {m: [regenerate_expansion(r, vocab) for r in load_expansions(m)] for m in EXPANSION_METHODS}
+    if write:
+        for method, recs in out.items():
+            path = fixture_path("expansions", f"{method}__fixture.jsonl")
+            path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    return out
+
+
 # ---------- CONTRACTS §5 介面契約測試 ----------
 
-class EngineContract:
-    """mixin：子類別同時繼承 unittest.TestCase，並實作 make_engine()。"""
+class IndexContract:
+    """mixin：文件與統計的契約測試（analyze、docids、doc_vector、collection_stats）。
+
+    子類別同時繼承 unittest.TestCase，並實作 make_engine()；回傳的物件只需要 analyzer_ver、docids、
+    doc_vector、collection_stats。
+    """
 
     def make_engine(self):  # pragma: no cover - 由子類別實作
         raise NotImplementedError
@@ -111,7 +173,6 @@ class EngineContract:
         self.engine = self.make_engine()
         self.ref = reference_engine()
         self.corpus = {d["id"]: d for d in load_corpus()}
-        self.queries = fixture_weighted_queries()
 
     # --- analyze ---
 
@@ -168,6 +229,18 @@ class EngineContract:
                 self.assertAlmostEqual(st.avg_len, st.total_terms / st.num_docs, delta=TOL)
                 self.assertAlmostEqual(sum(st.lm(t) for t in cf), 1.0, delta=TOL)
                 self.assertEqual(st.lm("no-such-term-xyz"), 0.0)
+
+
+
+class EngineContract(IndexContract):
+    """mixin：CONTRACTS §5 的完整契約測試 = `IndexContract` + search、search_text、explain。
+
+    子類別同時繼承 unittest.TestCase，並實作 make_engine()。
+    """
+
+    def setUp(self) -> None:  # noqa: D401
+        super().setUp()
+        self.queries = fixture_weighted_queries()
 
     # --- search ---
 

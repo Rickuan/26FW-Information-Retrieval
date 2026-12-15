@@ -7,8 +7,8 @@
     engine = api.open_engine("stub")              # fixture 上的 stub 引擎
     engine.search({"red": 0.5, "sofa": 0.5}, "bm25", k=10)
 
-- `analyze()` 與 `analyzer_ver()` 是全系統唯一的文字處理；目前委派給 stub 的簡易 analyzer，
-  T02-01 完成後改委派給 `qe_ir.analyze`，呼叫端不需要修改。
+- `analyze()` 與 `analyzer_ver()` 是全系統唯一的文字處理；委派給 `qe_ir.analyze`（T02-01，D-10），
+  設定取自 config `[analyze]`。
 - 引擎物件提供 search、search_text、doc_vector、collection_stats、explain（`Engine` protocol）。
 - 排序規則（§5）：分數四捨五入到 `SCORE_DECIMALS` 位後降冪，同分時 docid（字串）升冪。
 """
@@ -90,17 +90,17 @@ class Engine(Protocol):
 # ---------- 全系統唯一文字處理 ----------
 
 def analyze(text: str) -> list[str]:
-    """全系統唯一的斷詞（§5）。T02-01 前委派給 stub 的簡易 analyzer。"""
-    from qe_ir import stub  # 延遲匯入，避免與 stub 互相匯入
+    """全系統唯一的斷詞（§5）；規則見 `qe_ir.analyze`（D-10）。"""
+    from qe_ir import analyze as _analyze  # 延遲匯入：只在需要時載入 nltk
 
-    return stub.analyze(text)
+    return _analyze.analyze(text)
 
 
 def analyzer_ver() -> str:
     """目前 analyze() 設定的 hash（§5）；擴展檔與索引以此判斷是否失效（§3）。"""
-    from qe_ir import stub
+    from qe_ir import analyze as _analyze
 
-    return stub.analyzer_ver()
+    return _analyze.analyzer_ver()
 
 
 # ---------- 共用規則（stub 與正式引擎都呼叫） ----------
@@ -155,13 +155,18 @@ def open_engine(kind: str = "stub", corpus_path: Path | str | None = None, cfg: 
     """建立引擎。
 
     Args:
-        kind: "stub"（fixture 上的暴力法參考實作）；正式引擎於 T02-02～T02-05 加入。
-        corpus_path: corpus.jsonl；None 時用 fixture（`<fixtures_dir>/processed/corpus.jsonl`）。
+        kind: "stub"（fixture 上的暴力法參考實作）或 "index"（正式引擎 `qe_ir.rank.RankEngine`，D-33）。
+        corpus_path: corpus.jsonl。stub：None 時用 fixture（`<fixtures_dir>/processed/corpus.jsonl`）。
+            index：None 時載入磁碟索引 `[index] dir/{dataset}/{analyzer_ver}/`；有給時在記憶體中建索引。
         cfg: `qe_ir.config.Config`；None 時讀 config.toml（k1、b、欄位權重取自 [rank]）。
     """
     from qe_ir.config import get_config
 
     cfg = cfg if cfg is not None else get_config()
+    if kind == "index":
+        from qe_ir.rank import open_index_engine
+
+        return open_index_engine(corpus_path, cfg)
     if corpus_path is None:
         corpus_path = cfg.path("paths", "fixtures_dir") / "processed" / "corpus.jsonl"
     if kind == "stub":
@@ -173,4 +178,4 @@ def open_engine(kind: str = "stub", corpus_path: Path | str | None = None, cfg: 
             b=cfg.get("rank", "b"),
             field_weights=cfg.get("rank", "field_weights"),
         )
-    raise ValueError(f"未知的引擎種類 {kind!r}；目前只有 'stub'")
+    raise ValueError(f"未知的引擎種類 {kind!r}；可用：'stub'、'index'")

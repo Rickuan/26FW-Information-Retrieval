@@ -16,7 +16,9 @@ features_attr_only_values = ["yes"]
 qrels_dedup = "max"
 
 [analyze]                               # 本區段的 hash 即 analyzer_ver（T02-01）
-stemming = true                         # 細節依 D-10（⏳）
+stemming = true                         # Porter；false 供 stemming 消融（T04-07）。規則依 D-10
+stopwords = "nltk-english"              # "nltk-english" | "none"
+units = true                            # 英寸／英尺正規化與數字單位拆開（D-10）
 
 [index]
 dir = "output/indexes"
@@ -34,13 +36,22 @@ description = 1
 
 [qe]
 expansion_dir = "output/expansions"
-# lambda_rocchio / lambda_rm3 / lambda_llm：⚠️ 待 B 定值（D-19～D-21）
+# lambda_rocchio / lambda_rm3 / lambda_llm：⏳ 待 B 定值（D-19～D-21）
 
-[eval]                                  # 成員 B 維護（T06-01）；目前為 CONTRACTS §10 預設值，⚠️ 待 B 確認（D-23）
+[eval]                                  # 成員 B 維護（T06-01）；目前為 CONTRACTS §10 預設值，⏳ 待 B 確認（D-23）
 grade_map = { Exact = 2, Partial = 1, Irrelevant = 0 }
 binary_threshold = 1
 
 [demo]                                  # Web demo（T03-01）；框架依 D-29（⏳）
+
+[verify]                                # T02-06 Pyserini 比對（D-15）：WANDS 480 個 query 的平均值；未達只標示、不當成失敗
+top10_overlap_min = 0.90
+top100_overlap_min = 0.90
+kendall_tau_min = 0.80
+ndcg10_delta_max = 0.01
+dir = "output/eval/verify"
+threads = 8                             # Pyserini 建索引與 batch_search 的執行緒數
+ndcg10_query_diff = 0.1                 # T02-07：逐 query nDCG@10 與 Pyserini 相差超過此值時列出供人工檢查
 
 [env]                                   # `env` 子命令：低於門檻時 WARN（只是提醒，不擋流程）
 ram_warn_gb = 8.0
