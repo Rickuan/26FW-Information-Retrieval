@@ -6,11 +6,22 @@
     },
     "data": {
       "dataset": "wands",
+      "features_attr_only_values": [
+        "yes"
+      ],
+      "features_drop_values": [
+        "no"
+      ],
       "license_file": "dataset/LICENSE",
       "processed_dir": "output/processed/wands",
+      "qrels_dedup": "max",
       "raw_dir": "dataset/raw"
     },
     "demo": {},
+    "env": {
+      "disk_warn_gb": 5.0,
+      "ram_warn_gb": 8.0
+    },
     "eval": {
       "binary_threshold": 1,
       "grade_map": {
@@ -53,7 +64,7 @@
       "k1": 1.2
     }
   },
-  "created_at": "2026-12-11T00:00:00+00:00",
+  "created_at": "2026-12-15T00:00:00+00:00",
   "extra": {
     "lambda": 0.5,
     "model": "bm25",
@@ -61,12 +72,12 @@
     "qe": "rocchio"
   },
   "git": {
-    "commit": "905bbabac25355a261064fb7fde1b6d432f312a7",
+    "commit": "a5f71068463b811251fb8ce50ab9a57a5d399155",
     "dirty": true
   },
   "inputs": {
     "fixtures/expansions/rocchio__fixture.jsonl": "7287c713f7f751ded9bafa7cff03a1b68ffc4323f82405ac68f282061508b949",
-    "fixtures/processed/corpus.jsonl": "1830f1cea1e9c0811c33869756b41e5f0d102884010a39b881aab1b69ac88175",
+    "fixtures/processed/corpus.jsonl": "a3683237d23aacf642b2599ac282233a40122049893b0b598bb565990048bc19",
     "fixtures/processed/queries.tsv": "53348c12994b271a4c00e5774eeb2afddb9a3c4c5754b22718333011fb1d0b00"
   },
   "run_name": "fixture__bm25__rocchio__lam05",

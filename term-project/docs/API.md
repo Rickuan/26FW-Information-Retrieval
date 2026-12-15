@@ -16,12 +16,12 @@ engine = api.open_engine("stub")            # fixture 的 10 篇文件；k1、b�
 
 api.analyze("Red Velvet Sofa")              # ['red', 'velvet', 'sofa']
 engine.search_text("red sofa", "bm25", k=3)
-# [('25', 3.489065...), ('3', 3.417638...), ('41', 1.314302...)]
+# [('25', 3.468008...), ('3', 3.465847...), ('41', 1.330818...)]
 
 engine.search({"red": 0.25, "sofa": 0.5, "velvet": 0.25}, "bm25", k=3)   # 加權 query（composer 的輸出）
 engine.doc_vector("3", "name")              # {'red': 1, 'velvet': 1, 'sofa': 1}
 st = engine.collection_stats()              # contents 欄位的 N、df、cf、總詞數、平均長度
-st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.02564...)
+st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.02681...)
 engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的分數拆解
 ```
 
@@ -82,7 +82,7 @@ stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要
 
 ```python
 engine.search({"pillow": 1.0}, "bm25")
-# [('100', 2.253074...), ('21', 2.253074...)]   # 100 與 21 內容相同 → 同分，依字串排序；其他文件不含 pillow
+# [('100', 2.258694...), ('21', 2.258694...)]   # 100 與 21 內容相同 → 同分，依字串排序；其他文件不含 pillow
 ```
 
 ## `engine.search_text(text, model, k=1000)`
