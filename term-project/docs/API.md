@@ -1,7 +1,7 @@
 # 引擎介面（API）
 
 > 給成員 B：Rocchio、RM3、LLM 後處理、composer、評估與分析只透過本文件的介面存取索引與文字處理（CONTRACTS §5）。規格以 [CONTRACTS](CONTRACTS.md) 為準；本文件說明怎麼呼叫。
-> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。正式引擎目前只支援 `bm25`，`vsm`、`bm25f_a`、`bm25f_b` 於 T02-04 加入，`explain` 於 T02-05 加入；呼叫端不用改。
+> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。正式引擎支援全部四個 model（T02-04）；`explain` 於 T02-05 加入；呼叫端不用改。
 
 ## 快速開始
 

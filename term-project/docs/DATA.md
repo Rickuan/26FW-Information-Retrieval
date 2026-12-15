@@ -11,9 +11,9 @@
 | 取得日期 | 2026-12-11 |
 | 取得方式 | 手動下載；不提供 `data download` 子命令 |
 | 授權條款 | MIT License（`Copyright (c) 2021 ecir2022`），見 `dataset/LICENSE`（D-08） |
-| 本機路徑 | `dataset/raw/`（`config.toml` 的 `[data] raw_dir`）；`dataset/LICENSE`、`dataset/read_dataset.ipynb` 為官方原檔；整個 `dataset/` 不進版控 |
+| 本機路徑 | `dataset/raw/`（`config.toml` 的 `[data] raw_dir`）；`dataset/LICENSE` 為官方原檔（`data inspect` 讀取）；`dataset/read_dataset.ipynb` 為**選配**的官方範例，程式不需要它；整個 `dataset/` 不進版控 |
 
-**手動下載步驟**：從上述 commit 下載 `dataset/product.csv`、`dataset/query.csv`、`dataset/label.csv` 放到 `term-project/dataset/raw/`，`LICENSE` 與 `read_dataset.ipynb` 放到 `term-project/dataset/`，然後執行 `uv run python src/main.py data inspect` 確認列數與欄位。
+**手動下載步驟**：指令見 [README 快速開始第 2 步](../README.md#2-下載-wandscommit-3b74dcf)（三個 CSV 放到 `dataset/raw/`、`LICENSE` 放到 `dataset/`，並以 `git hash-object` 核對）。`read_dataset.ipynb` 為選配，程式不需要它。下載後可執行 `uv run python src/main.py data inspect` 確認列數與欄位。
 
 | 檔案 | git blob SHA | 位元組 |
 |---|---|---|

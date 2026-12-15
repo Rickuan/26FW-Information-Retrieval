@@ -8,6 +8,7 @@ T02-03（plans/T02-ranking.md §3）：正式引擎 `RankEngine`。
   逐筆對齊（p 為 contents postings 的位置）。查詢時 `scores[post_doc] += w_t · impact`（numpy），
   所以 `score(d) = Σ_t w_t · term_score(t, d)`（§5 線性計分）。公式與 stub 相同（運算順序也相同）。
 - idf：BM25 類 ln(1 + (N − df + 0.5)/(df + 0.5))，df、N 取自 contents（D-13）。
+- 欄位模型（bm25f_a、bm25f_b）：各欄位的 postings 依 (詞, 文件) 對齊到 contents postings 後累加。
 - 排序：分數 > 0 的文件中，先以 numpy 取出所有可能進入前 k 名的候選（含與第 k 名同分者），
   再交給 `api.rank`，保證同分規則與 stub、run 檔一致。
 """
@@ -23,7 +24,7 @@ import numpy as np
 from qe_ir import api
 from qe_ir.index import Index
 
-IMPLEMENTED_MODELS = ("bm25",)  # T02-04 加入 vsm、bm25f_a、bm25f_b
+IMPLEMENTED_MODELS = ("vsm", "bm25", "bm25f_a", "bm25f_b")  # 全部 model（T02-03 bm25；T02-04 其餘三個）
 
 
 class RankEngine:
@@ -85,6 +86,73 @@ class RankEngine:
         other = RankEngine(self.index, self.k1, self.b, self.field_weights)
         other._bm25_doc_len = np.asarray(doc_len)
         return other
+
+    def _idf_vsm(self) -> np.ndarray:
+        """VSM 的 idf = log10(N / df)（df 取自 contents，D-13）；df = 0 的詞為 0（不會出現在 postings）。"""
+        n = float(self.index.num_docs)
+        df = self._contents.df.astype(np.float64)
+        with np.errstate(divide="ignore"):
+            return np.where(df > 0, np.log10(n / np.maximum(df, 1)), 0.0)
+
+    def _impact_vsm(self) -> np.ndarray:
+        """CONTRACTS §6 `vsm` + D-13：idf(t) · (1 + log10 tf) · idf(t) / ‖d‖。
+
+        ‖d‖ = sqrt(Σ_t ((1 + log10 tf) · idf(t))²) 在 contents 上；‖d‖ = 0 的文件（全部詞的 idf 為 0）分數為 0。
+        """
+        c = self._contents
+        idf = self._idf_vsm()[self._postings_term()]
+        w = (1 + np.log10(c.post_tf.astype(np.float64))) * idf  # 文件端 lt 權重
+        norm = np.sqrt(np.bincount(c.post_doc, weights=w * w, minlength=self.index.num_docs))
+        d_norm = norm[c.post_doc]
+        out = np.zeros(len(w))
+        ok = d_norm > 0
+        out[ok] = idf[ok] * (1 + np.log10(c.post_tf[ok].astype(np.float64))) * idf[ok] / d_norm[ok]
+        return out
+
+    def _field_positions(self, field: str) -> np.ndarray:
+        """欄位 postings 的每一筆在 contents postings 中的位置（同一 (詞, 文件)）。"""
+        c, fi = self._contents, self.index.fields[field]
+        n = np.int64(self.index.num_docs)
+        c_key = self._postings_term().astype(np.int64) * n + c.post_doc
+        f_key = np.repeat(np.arange(len(fi.df), dtype=np.int64), fi.df) * n + fi.post_doc
+        pos = np.searchsorted(c_key, f_key)  # 兩者皆依 (term, doc) 遞增
+        return pos
+
+    def _field_norm(self, field: str) -> np.ndarray | None:
+        """欄位 postings 每一筆的 1 − b + b·len_f/avglen_f；該欄位全部為空時為 None。"""
+        fi = self.index.fields[field]
+        avglen = self.collection_stats(field).avg_len
+        if avglen == 0:
+            return None
+        return 1 - self.b + self.b * fi.doc_len[fi.post_doc].astype(np.float64) / avglen
+
+    def _impact_bm25f_a(self) -> np.ndarray:
+        """CONTRACTS §6 `bm25f_a`：tf̃ = Σ_f w_f · tf_f / (1 − b + b·len_f/avglen_f)（b_f = b）；
+        term_score = idf(t) · tf̃ / (k1 + tf̃)。各欄位依 api.FIELDS 順序累加（同 stub）。"""
+        tf_tilde = np.zeros(len(self._contents.post_doc))
+        for f in api.FIELDS:
+            norm = self._field_norm(f)
+            if norm is None:
+                continue
+            fi = self.index.fields[f]
+            tf_tilde[self._field_positions(f)] += self.field_weights[f] * fi.post_tf.astype(np.float64) / norm
+        idf = self._idf_bm25()[self._postings_term()]
+        return idf * tf_tilde / (self.k1 + tf_tilde)
+
+    def _impact_bm25f_b(self) -> np.ndarray:
+        """CONTRACTS §6 `bm25f_b`：Σ_f w_f · BM25_f(t, d)；BM25_f 用該欄位的 tf、len、avglen，idf 共用 contents 的（D-13）。"""
+        out = np.zeros(len(self._contents.post_doc))
+        idf_all = self._idf_bm25()
+        for f in api.FIELDS:
+            norm = self._field_norm(f)
+            if norm is None:
+                continue
+            fi = self.index.fields[f]
+            tf = fi.post_tf.astype(np.float64)
+            idf = idf_all[np.repeat(np.arange(len(fi.df)), fi.df)]
+            bm25_f = idf * tf * (self.k1 + 1) / (tf + self.k1 * norm)
+            out[self._field_positions(f)] += self.field_weights[f] * bm25_f
+        return out
 
     def impact(self, model: str) -> np.ndarray:
         """model 的 impact 陣列（與 contents postings 對齊）；第一次呼叫時計算並快取。"""

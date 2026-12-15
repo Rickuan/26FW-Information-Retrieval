@@ -399,6 +399,23 @@ def run_pyserini(cfg: Any, name: str, rebuild: bool = False) -> dict[str, float]
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
 
 
+class SanityError(ValueError):
+    """健全性檢查無法進行（例：run 的 meta 沒有記錄索引位置）；訊息說明如何修正。"""
+
+
+def _docids_from_meta(meta: Mapping[str, Any], run_file: Path) -> list[str]:
+    """由 run meta 的 `extra.index.dir` 讀出產生該 run 的索引的 docid（隨機 run 需要全部 docid）。"""
+    index_dir = (meta.get("extra") or {}).get("index", {}).get("dir")
+    if not index_dir:
+        raise SanityError(
+            f"{run_file.name} 的 meta 沒有記錄索引位置（extra.index.dir），可能不是由磁碟索引產生"
+            "（例如以 --corpus 在記憶體中建索引）；請先執行 `index build`，再以 `run --model bm25` 重新產生 run")
+    path = Path(index_dir) / "docids.json"
+    if not path.is_file():
+        raise SanityError(f"{run_file.name} 的 meta 指向的索引 {index_dir} 找不到 docids.json；請重新執行 `index build`")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def judged_at_k(results: Mapping[str, Ranked], qrels: Mapping[str, Mapping[str, int]], k: int = 10) -> dict[str, float]:
     """逐 query：top-k 中出現在 qrels（任何 grade，含 0）的文件數 / k；沒有結果為 0。"""
     return {q: sum(1 for d, _ in resort(results.get(q, []), k) if d in judged) / k for q, judged in qrels.items()}
@@ -477,7 +494,7 @@ def sanity(cfg: Any, name: str) -> tuple[list[tuple[str, str, str, Any]], list[t
         checks.append((PASS if same_ver else FAIL, "analyzer_ver",
                        f"run {meta['analyzer_ver']}，目前 {api.analyzer_ver()}"))
         ours = runs.read_run(run_file)
-        docids = json.loads((Path(meta["extra"]["index"]["dir"]) / "docids.json").read_text(encoding="utf-8"))
+        docids = _docids_from_meta(meta, run_file)
     qrels = read_qrels(fx / "qrels.tsv")
     qids = [q["qid"] for q in queries]
 
@@ -591,7 +608,12 @@ def _run_sanity(cfg: Any, args: argparse.Namespace) -> int:
     names = ("fixture", "wands") if args.query_set == "all" else (args.query_set,)
     n_fail = 0
     for name in names:
-        rows, checks = sanity(cfg, name)
+        try:
+            rows, checks = sanity(cfg, name)
+        except SanityError as exc:
+            print(f"== {name} ==\n  [FAIL] 無法進行健全性檢查：{exc}")
+            n_fail += 1
+            continue
         write_sanity_csv(cfg.path("verify", "dir") / "sanity.csv", rows)
         print(f"== {name} ==")
         table: dict[str, dict[str, Any]] = {}

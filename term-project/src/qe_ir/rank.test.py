@@ -6,6 +6,8 @@ import argparse
 import contextlib
 import copy
 from collections import Counter
+
+import numpy as np
 import io
 import math
 import sys
@@ -30,8 +32,8 @@ def fixture_engine() -> RankEngine:
     return api.open_engine("index", corpus_path=FIXTURE_CORPUS, cfg=test_config())
 
 
-class Bm25MatchesStubTest(unittest.TestCase):
-    """fixture 上 BM25 分數與 stub 一致（≤ TOL）；契約測試的 bm25 版本（其他 model 於 T02-04）。"""
+class ModelsMatchStubTest(unittest.TestCase):
+    """fixture 上四個 model 的分數與名次皆與 stub 一致（≤ TOL）。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -40,24 +42,40 @@ class Bm25MatchesStubTest(unittest.TestCase):
         cls.queries = fixture_weighted_queries()
 
     def test_scores_match_stub(self) -> None:
-        for q in self.queries:
-            with self.subTest(query=q):
-                got, want = self.engine.search(q, "bm25"), self.ref.search(q, "bm25")
-                self.assertEqual([d for d, _ in got], [d for d, _ in want])  # 名次也相同
-                for (_, g), (_, w) in zip(got, want):
-                    self.assertAlmostEqual(g, w, delta=TOL)
+        for model in api.MODELS:
+            for q in self.queries + [{"pillow": 1.0}, {"red": 1.0, "sofa": 2.0}]:
+                with self.subTest(model=model, query=q):
+                    got, want = self.engine.search(q, model), self.ref.search(q, model)
+                    self.assertEqual([d for d, _ in got], [d for d, _ in want])  # 名次也相同
+                    for (_, g), (_, w) in zip(got, want):
+                        self.assertAlmostEqual(g, w, delta=TOL)
 
     def test_format_and_order(self) -> None:
-        for q in self.queries:
-            res = self.engine.search(q, "bm25")
-            self.assertEqual(res, sorted(res, key=api.sort_key))
-            self.assertTrue(all(isinstance(d, str) and isinstance(s, float) and s > 0 for d, s in res))
+        for model in api.MODELS:
+            for q in self.queries:
+                res = self.engine.search(q, model)
+                self.assertEqual(res, sorted(res, key=api.sort_key))
+                self.assertTrue(all(isinstance(d, str) and isinstance(s, float) and s > 0 for d, s in res))
 
     def test_k_is_prefix(self) -> None:
-        for q in self.queries:
-            full = self.engine.search(q, "bm25")
-            for k in range(1, len(full) + 2):
-                self.assertEqual(self.engine.search(q, "bm25", k=k), full[:k])
+        for model in api.MODELS:
+            for q in self.queries:
+                full = self.engine.search(q, model)
+                for k in range(1, len(full) + 2):
+                    self.assertEqual(self.engine.search(q, model, k=k), full[:k])
+
+    def test_field_positions_align(self) -> None:
+        """欄位 postings 對齊到 contents postings：同一 (詞, 文件)，且 contents tf = 各欄位 tf 相加。"""
+        c = self.engine.index.fields["contents"]
+        terms = np.repeat(np.arange(len(c.df)), c.df)
+        total = np.zeros(len(c.post_doc), dtype=np.int64)
+        for f in api.FIELDS:
+            fi = self.engine.index.fields[f]
+            pos = self.engine._field_positions(f)
+            np.testing.assert_array_equal(c.post_doc[pos], fi.post_doc)
+            np.testing.assert_array_equal(terms[pos], np.repeat(np.arange(len(fi.df)), fi.df))
+            np.add.at(total, pos, fi.post_tf)
+        np.testing.assert_array_equal(total, c.post_tf)
 
     def test_linear_in_query_weights(self) -> None:
         s1, s2 = dict(self.engine.search({"red": 1.0}, "bm25")), dict(self.engine.search({"sofa": 2.0}, "bm25"))
@@ -92,10 +110,33 @@ class Bm25MatchesStubTest(unittest.TestCase):
         q = self.queries[1]
         self.assertEqual(self.engine.search(q, "bm25"), self.engine.search(q, "bm25"))
 
-    def test_other_models_not_yet(self) -> None:
-        for model in ("vsm", "bm25f_a", "bm25f_b"):
-            with self.assertRaises(NotImplementedError):
-                self.engine.search({"red": 1.0}, model)
+
+
+class ModelEdgeCaseTest(unittest.TestCase):
+    """邊界：某欄位在全部文件都空白（avglen = 0）、VSM 文件向量長度為 0（所有詞 df = N）。與 stub 比對。"""
+
+    def _engines(self, docs):
+        for d in docs:
+            d["contents"] = "\n".join(d[f] for f in api.FIELDS)
+        cfg = test_config()
+        params = (cfg.get("rank", "k1"), cfg.get("rank", "b"), cfg.get("rank", "field_weights"))
+        return RankEngine(Index.build(docs), *params), StubEngine(docs, *params)
+
+    def test_empty_field_and_zero_norm(self) -> None:
+        docs = [{"id": "a", "name": "oak table", "class": "", "category": "furniture", "description": "", "features": ""},
+                {"id": "b", "name": "oak desk", "class": "", "category": "furniture", "description": "oak", "features": ""},
+                {"id": "c", "name": "", "class": "", "category": "furniture", "description": "", "features": ""}]
+        engine, ref = self._engines(docs)
+        for model in api.MODELS:
+            for text in ("oak", "furniture", "oak table desk furniture", "chair"):
+                q = dict(Counter(api.analyze(text)))
+                with self.subTest(model=model, text=text):
+                    got, want = engine.search(q, model), ref.search(q, model)
+                    self.assertEqual([d for d, _ in got], [d for d, _ in want])
+                    for (_, g), (_, w) in zip(got, want):
+                        self.assertAlmostEqual(g, w, delta=TOL)
+        # furniture 出現在每一篇 → VSM idf = 0；文件 c 只有 furniture → ‖d‖ = 0，任何 query 都不應出現
+        self.assertNotIn("c", dict(engine.search({api.analyze("furniture")[0]: 1.0}, "vsm")))
 
 
 class TopKTiesTest(unittest.TestCase):
@@ -178,20 +219,15 @@ class RunCommandTest(unittest.TestCase):
             self.assertEqual(runs.run(argparse.Namespace(**{**vars(args), "grid": True})), 2)
 
 
-_SEARCH = "所有 model 的 search（T02-04）"
 _EXPLAIN = "explain（T02-05）"
 
 
 class RankContractTest(EngineContract, unittest.TestCase):
-    """CONTRACTS §5 契約測試；逐 model 的項目在 T02-04、explain 在 T02-05 取消 skip。"""
+    """CONTRACTS §5 契約測試（全部 model 的 search 已驗收）；explain 在 T02-05 取消 skip。"""
 
     def make_engine(self):
         return fixture_engine()
 
-    for _name in ("test_search_format_and_order", "test_search_matches_reference", "test_search_k_is_prefix",
-                  "test_search_is_linear_in_query_weights", "test_search_ties_break_by_docid",
-                  "test_search_edge_cases", "test_search_is_deterministic", "test_search_text_equals_search_on_tf"):
-        locals()[_name] = unittest.skip(_SEARCH)(lambda self: None)
     for _name in ("test_explain_sums_to_search_score", "test_explain_fields_by_model", "test_explain_non_matching_doc"):
         locals()[_name] = unittest.skip(_EXPLAIN)(lambda self: None)
     del _name

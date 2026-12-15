@@ -3,7 +3,7 @@
 > 任務與 DoD 見 [TASKS_A](../docs/TASKS_A.md)；介面見 [API.md](../docs/API.md)；公式與固定參數見 [CONTRACTS §6](../docs/CONTRACTS.md#6-排序模型定義)、D-11～D-13（不調整）；Pyserini 比對指標見 [CONTRACTS §9-2](../docs/CONTRACTS.md#9-技術注意事項)。
 > 程式：`analyze.py`（T02-01）、`index.py`（T02-02）、`rank.py`（T02-03～05）、`verify.py`（T02-06、07）、`runs.py`（`run` 子命令）、`api.py`（接上正式版）；測試為同目錄的 `*.test.py`。
 > 決策已定案（2026-12-15）：D-10（analyze 規則）、D-14／D-32（依賴與 Java）、D-15（門檻）、D-33（`open_engine("index")`），內容見 [DECISIONS](../docs/DECISIONS.md)。
-> 正式引擎以 `EngineContract` 子類別驗收；尚未實作的 model／explain 在子類別以 `@unittest.skip("T02-0x")` 覆寫，**最遲 T02-05 全部移除**，不修改 `testing.py` 的斷言。
+> 正式引擎以 `EngineContract` 子類別驗收；尚未實作的 model／explain 在子類別以 `@unittest.skip("T02-0x")` 覆寫，`RankContractTest` 的 skip **最遲 T02-05 全部移除**（`IndexContractTest` 包的是沒有 search／explain 的 `Index`，這些項目永遠 skip）；不修改 `testing.py` 的斷言。
 
 ## 0. 真實資料統計（analyze 設計依據）
 
@@ -60,15 +60,14 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **`api.open_engine("index", corpus_path=None, cfg=None)`**：`corpus_path` 為 None 時載入 `[index] dir/{ds}/{analyzer_ver}/`（不存在 → 錯誤訊息提示 `index build`）；有給 → 在記憶體中建索引（測試、fixture demo）。這是 API.md 的新增項目（見決策 4）。
 - **預估**：原型以純 Python dict 跑 480 個 query 要 64 s（p50 114 ms、p95 386 ms）；numpy 版本預估 **< 10 s**（含 analyze），QE 的長 query（30–50 詞）每個 < 50 ms。實測值於 T04-04 記錄。
 - **DoD 驗證**：`rank.test.py` 在 fixture 上逐 query 比對 BM25 與 stub（≤ 1e-6）、決定性、k 截斷；WANDS 上產出 run 並以 `runs.read_run` 驗證格式。idf 已於 D-13 定案，不需要另記。
-- **實測**：實作後在 WANDS 上量測 480 個 query 的總時間與 p50／p95（含 analyze、不含載入索引；另記載入時間），寫進 PR 描述與完成回報。
 - **實測結果（`a2-e6fa669f1b33`）**：載入 0.79 s、BM25 impact 0.13 s；480 個 query 共 0.39 s、p50 0.79 ms、p95 1.09 ms、max 18 ms（原型純 Python 為 64 s）。ranx 粗算 nDCG@10 0.709、Recall@100 0.380、MAP 0.574；query 383（`minnestrista`）沒有任何命中。
 - **與計畫的差異**：`search_text` 提前在 T02-03 實作（`run` 子命令需要），契約測試仍於 T02-04 起驗收；numpy 應在 T02-02 宣告，補於本 task（D-32）。
 
 ## 4. T02-06 Pyserini 驗證
 
-- **做法**：JsonCollection 每篇 `{"id", "contents": " ".join(analyze(contents))}` → `pyserini.index.lucene --pretokenized` → `LuceneSearcher.set_bm25(1.2, 0.75)`，query 同樣以 `analyze()` 後的空白分隔字串查詢（重複詞保留，等同 tf 權重），取 1000 筆。索引放在 `output/indexes/{ds}/{analyzer_ver}/pyserini/`；Pyserini run 寫在 `output/eval/verify/`，不混進 `output/runs/`。
+- **做法**：JsonCollection 每篇 `{"id", "contents"}`，contents 由 `doc_vector` 展開（每個詞重複 tf 次，等同 `analyze(contents)` 的 bag-of-words；BM25 不使用位置）→ `pyserini.index.lucene --pretokenized` → BM25(1.2, 0.75)，query 為 `analyze()` 後的空白分隔字串（重複詞保留，等同 tf 權重），取 1000 筆。索引放在 `output/indexes/{ds}/{analyzer_ver}/pyserini/`；Pyserini run 寫在 `output/eval/verify/`，不混進 `output/runs/`，它是驗證用的中介產物，**不適用全域 DoD 的 run meta 規則**。
 - **同分處理**：WANDS 同分文件很多。計算重疊率與 τ 之前，兩邊的 1000 筆結果都先以 `api.sort_key` 重新排序（分數四捨五入到 6 位後降冪、同分 docid 字串升冪；Pyserini 的 float32 分數同樣處理），再截取 top-10／top-100；Kendall τ-b 以兩邊的分數計算，任一邊同分的文件對不算一致也不算不一致。另記錄各 query 的同分比例，供解釋差異。
-- **比對**（`verify` 子命令）：逐 query 計算 top-10／top-100 重疊率（|A∩B| / max(|A|,|B|)）、Kendall τ-b（top-100 交集，純 Python 實作）、ΔnDCG@10（ranx）；寫入 `pyserini_compare.csv`（`query_set` = fixture／wands；各指標的平均值、最小值、未達門檻的 query 數）。
+- **比對**（`verify` 子命令）：逐 query 計算 top-10／top-100 重疊率（|A∩B| / max(|A|,|B|)）、Kendall τ-b（top-100 交集，純 Python 實作）、ΔnDCG@10（ranx）；寫入 `pyserini_compare.csv`（`query_set` = fixture／wands；各指標的平均值、最小值）。不加「未達門檻的 query 數」：逐 query 明細已在 `pyserini_per_query__{fixture,wands}.json`。
 - **預期差異來源**：Lucene 文件長度以 1 byte 有損編碼（SmallFloat）、Lucene BM25 分子省略 (k1+1)（只改尺度）、float32 分數、同分以內部 docid 排序。選配診斷：把本引擎的長度換成 Lucene 量化後的值重算，若差異歸零即可確認來源。
 - **環境**：**JDK 21**（Pyserini ≥ 0.38／Anserini ≥ 0.36 的需求；安裝前以鎖定版本的 README 再確認），由使用者自行安裝；`env` 子命令已會檢查。Pyserini 只在本機安裝（`uv sync --group verify`）。
 - **備案**：Pyserini 安裝困難（例如 py3.12 無法解析依賴）時，改為以 `subprocess` 直接呼叫 Anserini fat jar（`java -cp … IndexCollection -pretokenized`、`SearchCollection -bm25 -bm25.k1 1.2 -bm25.b 0.75`），比對流程不變；改用時記入 D-14。
@@ -91,6 +90,7 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **impact 函式**：VSM 依 D-13（文件 ltc，‖d‖ 在載入時由 forward contents 算出）；BM25F-a 以各欄位 postings 對齊到 contents postings 後算 tf̃，再飽和；BM25F-b 為各欄位 BM25 加權和。邊界情況（空欄位、avglen = 0）照 stub 處理。
 - **附帶 run**：`wands__vsm__none__base`、`wands__bm25f_a__none__w32211`、`wands__bm25f_b__none__w32211`（T04-01 主表需要）。
 - **DoD 驗證**：移除 search 系列的 skip；`EngineContract` 的 `test_search_matches_reference` 等在四個 model 上全部通過（≤ 1e-6）；VSM 權重方案已記入 DECISIONS（D-13），不另記。
+- **結果**：fixture 上與 stub 的最大誤差 vsm 2.2e-16、bm25f_a 4.4e-16、bm25f_b 3.6e-15，名次完全相同；WANDS 三個 run 各 0.37～0.39 s（p95 ≈ 1.1 ms）；ranx 粗算 nDCG@10：vsm 0.571、bm25 0.709、bm25f_a 0.739、bm25f_b 0.757。
 
 ## 7. T02-05 `search_text()` + `explain()`
 
@@ -113,13 +113,17 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 | `output/indexes/{ds}/{ver}/`（含 pyserini/） | 新目錄，`index build` 重建 |
 | WANDS 上所有 run（A、B） | 重跑；meta 的 `analyzer_ver` 用來偵測 |
 | B 的真實 expansion | Rocchio／RM3 重新產生；LLM 從快取重跑後處理（不呼叫 API） |
-| `fixtures/expansions/*.jsonl` | T02-01 由 A 重產：每個詞過 `analyze()`、合併、重新正規化、更新 `meta.analyzer_ver`；另加測試檢查其 `analyzer_ver` = 目前版本 |
+| `fixtures/expansions/*.jsonl` | `testing.regenerate_fixture_expansions(write=True)`：orig、LLM 由原始文字 analyze 一次；Rocchio／RM3 只保留 fixture 詞彙表中的詞（不重複 analyze）；測試檢查檔案 = 重產結果 |
 | `docs/API.md` 範例、`data stats` CSV | 更新／重跑 |
 | 不需要重建 | `fixtures/runs/*`（合成的評估輸入，B 的 ranx 參考值依賴它）、`fixtures/hand/*`（以 `str.split` 斷詞） |
 
-T02-01 合併前通知 B：`api.analyze` 的輸出會改變，B 的測試不可寫死 stub 的 token。
 
-## 10. 決策結果與待辦
+## 10. 進度
 
-- 已定案（2026-12-15）：英尺、`<數字> in`、去重音、數字單位拆開全部採用（D-10）；D-15 門檻與同分處理如 §4；依賴如 §8（D-32）；`open_engine("index")` 照 §3 加入（D-33）。
-- 待辦：使用者安裝 JDK 21（D-14）；T02-03 的 PR 告知 B 新增 `open_engine("index")`（同 D-30）；T02-01 合併前告知 B `analyze` 輸出會改變。
+- [x] T02-01 `analyze()`：規則與測試、api／config 接線、假 expansion 重產、API.md、`data stats` 重跑
+- [x] T02-02 索引：`Index` build／save／load、`index` 子命令、WANDS 建索引實測
+- [x] T02-03 BM25：`RankEngine`、`open_engine("index")`（API.md）、`run` 子命令、baseline run 與實測
+- [x] T02-06 Pyserini：`verify pyserini`、Lucene 原始分數比對與長度診斷、結果記入 D-15
+- [x] T02-07 健全性檢查：`verify sanity`、meta 缺索引位置的錯誤訊息、結論記為 D-34
+- [x] T02-04 VSM、BM25F-a、BM25F-b：三個 impact 函式、移除 search 系列 skip、三個 WANDS run
+- [ ] T02-05 `explain()`：逐 (詞, 欄位) 拆解、移除所有 skip、API.md 收尾

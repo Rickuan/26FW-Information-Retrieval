@@ -452,7 +452,7 @@ def category_levels(category: str) -> list[str]:
 def filter_features(
     features: str, drop_values: Iterable[str], attr_only_values: Iterable[str]
 ) -> tuple[str, dict[str, int]]:
-    """features 篩選（D-09；規則逐條見 plans/T01-data.md §2）。
+    """features 篩選（D-09；規則逐條見 plans/.done.T01-data.md §2）。
 
     - 以 `|` 切 pair；以第一個 `:` 切 attribute／value 並各自去頭尾空白（`a:b` 與 `a : b` 相同）。
     - value ∈ drop_values → 整個 pair 丟掉；value ∈ attr_only_values → 只留 attribute

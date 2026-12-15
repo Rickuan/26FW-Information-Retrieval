@@ -176,12 +176,15 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(d.parts[-3:], ("indexes", "wands", "a2-x"))
 
 
-_SEARCH = "search（T02-03 BM25、T02-04 其他 model）"
-_EXPLAIN = "explain（T02-05）"
+_SEARCH = "Index 不提供 search；由 rank.test.py 的 RankContractTest 驗收"
+_EXPLAIN = "Index 不提供 explain；由 rank.test.py 的 RankContractTest 驗收（T02-05）"
 
 
 class IndexContractTest(EngineContract, unittest.TestCase):
-    """CONTRACTS §5 契約測試中索引負責的部分；search／explain 在 T02-03～T02-05 逐步取消 skip。"""
+    """CONTRACTS §5 契約測試中索引負責的部分（analyze、docids、doc_vector、collection_stats）。
+
+    `Index` 本身沒有 search／explain，這些項目永遠 skip，由包住它的 `RankEngine`（rank.test.py）驗收。
+    """
 
     def make_engine(self):
         return fixture_index()

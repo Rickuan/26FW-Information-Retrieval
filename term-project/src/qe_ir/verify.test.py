@@ -203,6 +203,31 @@ class SanityTest(unittest.TestCase):
                 self.assertEqual(vf._run_sanity(cfg, argparse.Namespace(query_set="fixture")), 1)
 
 
+    def test_meta_without_index_dir_gives_clear_error(self) -> None:
+        """run 以 --corpus 在記憶體中產生時 meta 沒有 extra.index.dir：明確的錯誤訊息，不是 KeyError。"""
+        from qe_ir import runs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self._cfg(tmp)
+            cfg.data["data"]["processed_dir"] = str(fixture_path("processed"))
+            cfg.data["paths"]["runs_dir"] = str(Path(tmp) / "runs")
+            with contextlib.redirect_stdout(io.StringIO()):
+                runs.run(argparse.Namespace(model="bm25", variant=None, queries=fixture_path("processed", "queries.tsv"),
+                                            corpus=FIXTURE_CORPUS, out_dir=Path(tmp) / "runs", grid=False))
+            with self.assertRaisesRegex(vf.SanityError, r"extra\.index\.dir.*index build"):
+                vf.sanity(cfg, "wands")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(vf._run_sanity(cfg, argparse.Namespace(query_set="wands")), 1)
+            self.assertIn("[FAIL] 無法進行健全性檢查", out.getvalue())
+            # meta 指向不存在的索引
+            meta_file = Path(tmp) / "runs" / "wands__bm25__none__base.meta.json"
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            meta["extra"]["index"] = {"dir": str(Path(tmp) / "no-index")}
+            meta_file.write_text(json.dumps(meta), encoding="utf-8")
+            with self.assertRaisesRegex(vf.SanityError, "docids.json"):
+                vf.sanity(cfg, "wands")
+
+
 class CommandTest(unittest.TestCase):
 
     def test_pyserini_missing(self) -> None:

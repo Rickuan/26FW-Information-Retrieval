@@ -124,7 +124,7 @@
 
 ## 7. 處理結果（T01-02～T01-04；2026-12-15）
 
-> 重跑：`uv run python src/main.py data build`、`data validate`、`data stats`（在 `term-project/` 下）。規則見 [plans/T01-data.md](../plans/T01-data.md) 與 DECISIONS 2026-12-15 的 D-09、D-23。設定為 `config.toml` 預設值。
+> 重跑：`uv run python src/main.py data build`、`data validate`、`data stats`（在 `term-project/` 下）。規則見 [plans/.done.T01-data.md](../plans/.done.T01-data.md) 與 DECISIONS 2026-12-15 的 D-09、D-23。設定為 `config.toml` 預設值。
 
 **輸出**（`output/processed/wands/`）：
 

@@ -19,6 +19,7 @@ term-project/
 │   └── LICENSE  read_dataset.ipynb
 ├── output/                          # 一切衍生產物；預設 gitignored（例外待 D-05，見 §1.1）
 │   ├── processed/wands/             # corpus.jsonl queries.tsv qrels.tsv
+│   ├── data/                        # data_stats.csv（data stats）、schema_inspect.md（data inspect）
 │   ├── indexes/
 │   ├── expansions/                  # 評估用擴展檔
 │   ├── cache/llm/                   # 正式 LLM 快取（評估只讀這裡）
