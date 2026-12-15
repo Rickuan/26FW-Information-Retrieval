@@ -106,7 +106,7 @@ class ProcessedFormatTest(unittest.TestCase):
         self.assertEqual(len({d["id"] for d in corpus}), 10)
         raw = {p["product_id"]: p for p in _read_raw("product.csv")}
         mapping = {"name": "product_name", "class": "product_class", "category": "category hierarchy",
-                   "description": "product_description", "features": "product_features"}
+                   "description": "product_description"}
         for d in corpus:
             with self.subTest(id=d["id"]):
                 self.assertEqual(list(d), ["id", *api.FIELDS, "contents"])
@@ -114,6 +114,19 @@ class ProcessedFormatTest(unittest.TestCase):
                 self.assertEqual(d["contents"], "\n".join(d[f] for f in api.FIELDS))
                 for f, col in mapping.items():  # 與原始格式一致；缺值為空字串
                     self.assertEqual(d[f], raw[d["id"]][col])
+                # features 依 D-09 篩選（DECISIONS 2026-12-15）：以性質檢查，不重算規則。
+                # 每個片段是原始 pair 的原文，或值為 yes 的 pair 的 attribute；值為 no 的 pair 不出現。
+                pairs = [p.strip() for p in raw[d["id"]]["product_features"].split("|")]
+                split = [tuple(x.strip() for x in p.split(":", 1)) for p in pairs if ":" in p]
+                yes_attrs = {a for a, v in split if v == "yes" and a}
+                kept = d["features"].split("|") if d["features"] else []
+                for piece in kept:
+                    self.assertTrue(piece in pairs and not piece.endswith((": yes", ":yes"))
+                                    or piece in yes_attrs, piece)
+                self.assertFalse(any(v == "no" for v in
+                                     (x.split(":", 1)[1].strip() for x in kept if ":" in x)))
+                self.assertEqual(len(kept), len(pairs) - sum(1 for _, v in split if v == "no")
+                                 - sum(1 for a, v in split if v == "yes" and not a))
 
     def test_queries_contract(self) -> None:
         header = fixture_path("processed", "queries.tsv").read_text(encoding="utf-8").splitlines()[0]

@@ -1,22 +1,27 @@
-"""`data` 子命令：WANDS 原始資料的 schema 探查（T01-01）。
+"""`data` 子命令：WANDS 原始資料的探查、轉檔、驗證與統計（T01-01～T01-04）。
 
 原始資料手動下載至 `dataset/raw/`（見 docs/DATA.md）；路徑取自 `config.toml` 的
 `[data] raw_dir` 與 `[data] license_file`。讀法比照官方 `read_dataset.ipynb`：
-`pandas.read_csv(path, sep="\\t")`。
+`pandas.read_csv(path, sep="\\t")`（WANDS 有以 `"..."` 包住、內含 `""` 的欄位，需要 CSV 引號處理）。
 
-`build`／`validate`／`stats` 由 T01-02～T01-04 實作。
+- `inspect`：schema 探查（T01-01）。
+- `build`：queries.tsv → corpus.jsonl → qrels.tsv（T01-03、T01-02；格式依 CONTRACTS §2，規則依 D-09、D-23）。
+- `validate`：處理後資料的驗證器（T01-04）。
+- `stats`：資料統計 CSV（T01-04；長度一律以 `analyze()` 計算）。
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-HELP = "WANDS 資料：inspect（schema 探查）；build／validate／stats 尚未實作"
+HELP = "WANDS 資料：inspect（schema 探查）／build（轉檔）／validate（驗證）／stats（統計 CSV）"
 
 # DATA.md 的預期 schema（官方 README 與論文所述的資料事實，不是可調參數）
 EXPECTED_COLUMNS: dict[str, list[str]] = {
@@ -362,6 +367,388 @@ def render_report(findings: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
+
+
+# ---------- 轉檔共用（T01-02、T01-03） ----------
+
+QUERIES_FILE = "queries.tsv"
+CORPUS_FILE = "corpus.jsonl"
+QRELS_FILE = "qrels.tsv"
+QUERIES_HEADER = ("qid", "query", "query_class")
+# corpus 欄位 ← product.csv 的實際欄名（`category hierarchy` 中間是空格；data_report §2）
+CORPUS_SOURCE = {
+    "name": "product_name",
+    "class": "product_class",
+    "category": "category hierarchy",
+    "description": "product_description",
+    "features": "product_features",
+}
+DEDUP_RULES = ("max", "last", "majority")
+BUILD_PARTS = ("queries", "corpus", "qrels")
+
+
+def read_raw(path: Path):
+    """讀一個原始 CSV：全部欄位為字串、缺值為空字串（qid、docid 不經過 int／NaN）。
+
+    分隔符號與引號處理同 `read_dataset.ipynb`（tab；`"..."` 內的 `""` 還原為 `"`）。
+    """
+    import pandas as pd
+
+    return pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+
+
+def _check_tsv_field(value: str, what: str) -> str:
+    if "\t" in value or "\n" in value or "\r" in value:
+        raise ValueError(f"{what} 含有 tab 或換行，無法寫成 TSV：{value!r}")
+    return value
+
+
+# ---------- T01-03 queries ----------
+
+def build_queries(query_df) -> list[dict[str, str]]:
+    """query.csv → [{"qid", "query", "query_class"}]；列序同原始檔，原文照抄，缺值為空字串。"""
+    out = [
+        {"qid": r["query_id"], "query": r["query"], "query_class": r["query_class"]}
+        for r in query_df.to_dict(orient="records")
+    ]
+    seen: set[str] = set()
+    for q in out:
+        for key in QUERIES_HEADER:
+            _check_tsv_field(q[key], f"query {q['qid']} 的 {key}")
+        if q["qid"] in seen:
+            raise ValueError(f"qid 重複：{q['qid']}")
+        seen.add(q["qid"])
+    return out
+
+
+def write_queries(queries: list[dict[str, str]], path: Path) -> Path:
+    """寫出 queries.tsv（CONTRACTS §2：`qid\\tquery\\tquery_class`，含 header，UTF-8）。"""
+    lines = ["\t".join(QUERIES_HEADER)]
+    lines += ["\t".join(q[k] for k in QUERIES_HEADER) for q in queries]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def read_queries(path: Path) -> list[dict[str, str]]:
+    """讀 queries.tsv（不做引號處理：TSV 內容即原文）。"""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    header = lines[0].split("\t")
+    out = []
+    for line in lines[1:]:
+        cols = line.split("\t")
+        cols += [""] * (len(header) - len(cols))
+        out.append(dict(zip(header, cols)))
+    return out
+
+
+# ---------- T01-02 corpus ----------
+
+def category_levels(category: str) -> list[str]:
+    """以 ` / `（前後有空白）切分類層級；層名內不帶空白的 `/`（如 `A/V Component Shelving`）不切開。"""
+    return category.split(" / ") if category else []
+
+
+def filter_features(
+    features: str, drop_values: Iterable[str], attr_only_values: Iterable[str]
+) -> tuple[str, dict[str, int]]:
+    """features 篩選（D-09；規則逐條見 plans/T01-data.md §2）。
+
+    - 以 `|` 切 pair；以第一個 `:` 切 attribute／value 並各自去頭尾空白（`a:b` 與 `a : b` 相同）。
+    - value ∈ drop_values → 整個 pair 丟掉；value ∈ attr_only_values → 只留 attribute
+      （attribute 為空則丟掉）；其他 pair 與沒有 `:` 的片段保留原文（只去頭尾空白）。
+    - 保留的片段以 `|` 接回。
+
+    Returns:
+        (篩選後字串, {"pairs": 總 pair 數, "dropped": 丟掉的 pair 數, "attr_only": 只留 attribute 的 pair 數})
+    """
+    drop, attr_only = set(drop_values), set(attr_only_values)
+    counts = {"pairs": 0, "dropped": 0, "attr_only": 0}
+    if not features:
+        return "", counts
+    kept: list[str] = []
+    for pair in features.split("|"):
+        counts["pairs"] += 1
+        if ":" in pair:
+            attr, value = (x.strip() for x in pair.split(":", 1))
+            if value in drop:
+                counts["dropped"] += 1
+                continue
+            if value in attr_only:
+                if attr:
+                    counts["attr_only"] += 1
+                    kept.append(attr)
+                else:
+                    counts["dropped"] += 1
+                continue
+        kept.append(pair.strip())
+    return "|".join(kept), counts
+
+
+def make_contents(doc: Mapping[str, str]) -> str:
+    """串接欄位 contents：五個欄位依 `api.FIELDS` 順序以換行串接（CONTRACTS §2）。"""
+    from qe_ir.api import FIELDS
+
+    return "\n".join(doc[f] for f in FIELDS)
+
+
+def build_corpus(
+    product_df, drop_values: Iterable[str], attr_only_values: Iterable[str]
+) -> tuple[list[dict[str, str]], dict[str, int]]:
+    """product.csv → corpus 文件（CONTRACTS §2 的 key 順序）；回傳 (文件, features 計數)。"""
+    from qe_ir.api import FIELDS
+
+    drop, attr_only = list(drop_values), list(attr_only_values)
+    docs: list[dict[str, str]] = []
+    totals = {"pairs": 0, "dropped": 0, "attr_only": 0}
+    seen: set[str] = set()
+    for r in product_df.to_dict(orient="records"):
+        doc = {"id": r["product_id"]}
+        if doc["id"] in seen:
+            raise ValueError(f"product_id 重複：{doc['id']}")
+        seen.add(doc["id"])
+        for field in FIELDS:
+            doc[field] = r[CORPUS_SOURCE[field]]
+        doc["features"], counts = filter_features(doc["features"], drop, attr_only)
+        for k, v in counts.items():
+            totals[k] += v
+        doc["contents"] = make_contents(doc)
+        docs.append(doc)
+    return docs, totals
+
+
+def write_corpus(docs: list[dict[str, str]], path: Path) -> Path:
+    """寫出 corpus.jsonl（UTF-8、不轉義非 ASCII、每行一篇）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for doc in docs:
+            fh.write(json.dumps(doc, ensure_ascii=False) + "\n")
+    return path
+
+
+def read_corpus(path: Path) -> list[dict[str, Any]]:
+    with path.open(encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+# ---------- T01-03 qrels ----------
+
+def _dedup(entries: list[tuple[int, int]], rule: str) -> int:
+    """同一 (qid, docid) 的多筆 (label id, grade) → 一個 grade（D-23）。"""
+    if rule == "max":
+        return max(g for _, g in entries)
+    if rule == "last":
+        return max(entries)[1]
+    if rule == "majority":
+        votes = Counter(g for _, g in entries)
+        return max(votes, key=lambda g: (votes[g], g))  # 票數最多；平手取最高 grade
+    raise ValueError(f"未知的 qrels_dedup：{rule!r}（可用 {', '.join(DEDUP_RULES)}）")
+
+
+def build_qrels(
+    label_df, qid_order: list[str], grade_map: Mapping[str, int], rule: str
+) -> tuple[list[tuple[str, str, int]], dict[str, int]]:
+    """label.csv → [(qid, docid, grade)]，機械式映射 + 去重。
+
+    qid 依 `qid_order`（queries.tsv 的順序），同一 qid 內 docid 以字串升冪。
+    未知 label、label 的 qid 不在 query.csv、label id 不是整數 → raise ValueError。
+
+    Returns:
+        (qrels 列, {"labels": 去重前筆數, "pairs": 去重後筆數, "duplicate_pairs": 重複的組數,
+                    "conflicting_pairs": 標註互相矛盾的組數})
+    """
+    if rule not in DEDUP_RULES:
+        raise ValueError(f"未知的 qrels_dedup：{rule!r}（可用 {', '.join(DEDUP_RULES)}）")
+    order = {q: i for i, q in enumerate(qid_order)}
+    groups: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    for r in label_df.to_dict(orient="records"):
+        if r["label"] not in grade_map:
+            raise ValueError(f"label id {r['id']} 的 label {r['label']!r} 不在 [eval] grade_map 中")
+        if r["query_id"] not in order:
+            raise ValueError(f"label id {r['id']} 的 query_id {r['query_id']} 不在 query.csv 中")
+        try:
+            label_id = int(r["id"])
+        except ValueError as exc:
+            raise ValueError(f"label id 不是整數：{r['id']!r}") from exc
+        groups.setdefault((r["query_id"], r["product_id"]), []).append((label_id, int(grade_map[r["label"]])))
+    rows = [(q, d, _dedup(e, rule)) for (q, d), e in groups.items()]
+    rows.sort(key=lambda x: (order[x[0]], x[1]))
+    stats = {
+        "labels": int(len(label_df)),
+        "pairs": len(rows),
+        "duplicate_pairs": sum(1 for e in groups.values() if len(e) > 1),
+        "conflicting_pairs": sum(1 for e in groups.values() if len({g for _, g in e}) > 1),
+    }
+    return rows, stats
+
+
+def write_qrels(rows: list[tuple[str, str, int]], path: Path) -> Path:
+    """寫出 qrels.tsv（TREC：`qid 0 docid grade`，以空白分隔）。"""
+    for q, d, _ in rows:
+        if any(c.isspace() for c in q + d) or not q or not d:
+            raise ValueError(f"qid／docid 不可為空或含空白：{q!r} {d!r}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{q} 0 {d} {g}\n" for q, d, g in rows), encoding="utf-8")
+    return path
+
+
+def read_qrels(path: Path) -> list[tuple[str, str, int]]:
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        cols = line.split()
+        if len(cols) != 4 or cols[1] != "0":
+            raise ValueError(f"{path}:{n} 不是 `qid 0 docid grade`：{line!r}")
+        out.append((cols[0], cols[2], int(cols[3])))
+    return out
+
+
+# ---------- build ----------
+
+def build(cfg, raw_dir: Path, out_dir: Path, only: str | None = None) -> dict[str, Any]:
+    """依 queries → corpus → qrels 的順序轉檔；`only` 只產出其中一個。回傳各項計數。"""
+    parts = BUILD_PARTS if only is None else (only,)
+    summary: dict[str, Any] = {}
+    query_df = read_raw(raw_dir / "query.csv")
+    queries = build_queries(query_df)
+    if "queries" in parts:
+        write_queries(queries, out_dir / QUERIES_FILE)
+        summary["queries"] = len(queries)
+    if "corpus" in parts:
+        docs, feats = build_corpus(
+            read_raw(raw_dir / "product.csv"),
+            cfg.get("data", "features_drop_values"),
+            cfg.get("data", "features_attr_only_values"),
+        )
+        write_corpus(docs, out_dir / CORPUS_FILE)
+        summary["documents"] = len(docs)
+        summary["features"] = feats
+    if "qrels" in parts:
+        rows, stats = build_qrels(
+            read_raw(raw_dir / "label.csv"),
+            [q["qid"] for q in queries],
+            cfg.get("eval", "grade_map"),
+            cfg.get("data", "qrels_dedup"),
+        )
+        write_qrels(rows, out_dir / QRELS_FILE)
+        summary["qrels"] = stats
+    return summary
+
+
+# ---------- T01-04 驗證器 ----------
+
+PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
+
+
+def _check(results: list, name: str, problems: list[str], level_if_bad: str = FAIL, limit: int = 10) -> None:
+    if problems:
+        more = f"（共 {len(problems)} 項）" if len(problems) > limit else ""
+        results.append((level_if_bad, name, "；".join(problems[:limit]) + more))
+    else:
+        results.append((PASS, name, ""))
+
+
+def validate(
+    processed_dir: Path, grade_map: Mapping[str, int], binary_threshold: int,
+    expansion_dir: Path | None = None,
+) -> list[tuple[str, str, str]]:
+    """檢查 processed_dir 的 corpus、queries、qrels（以及 expansion_dir 的評估用擴展檔）。
+
+    Returns:
+        [(PASS|WARN|FAIL, 檢查名稱, 說明)]；有 FAIL 代表資料不能用。
+    """
+    from qe_ir.api import FIELDS
+
+    res: list[tuple[str, str, str]] = []
+    docs = read_corpus(processed_dir / CORPUS_FILE)
+    queries = read_queries(processed_dir / QUERIES_FILE)
+    qrels = read_qrels(processed_dir / QRELS_FILE)
+    keys = ["id", *FIELDS, "contents"]
+
+    ids = Counter(str(d.get("id")) for d in docs)
+    _check(res, "corpus: id 唯一", [f"id {i} 出現 {n} 次" for i, n in ids.items() if n > 1])
+    _check(res, "corpus: 欄位齊全且為字串", [
+        f"id {d.get('id')}" for d in docs
+        if list(d) != keys or not all(isinstance(v, str) for v in d.values())
+    ])
+    _check(res, "corpus: contents = 五個欄位串接", [
+        f"id {d['id']}" for d in docs
+        if list(d) == keys and d["contents"] != make_contents(d)
+    ])
+    _check(res, "corpus: 文字不全為空", [
+        f"id {d['id']}" for d in docs if list(d) == keys and not any(d[f].strip() for f in FIELDS)
+    ], WARN)
+
+    qids = Counter(q["qid"] for q in queries)
+    _check(res, "queries: qid 唯一且非空", [
+        f"qid {q!r} 出現 {n} 次" for q, n in qids.items() if n > 1 or not q
+    ])
+    _check(res, "queries: query 文字非空", [f"qid {q['qid']}" for q in queries if not q["query"].strip()])
+
+    doc_ids, qid_set, grades = set(ids), set(qids), set(grade_map.values())
+    pairs = Counter((q, d) for q, d, _ in qrels)
+    _check(res, "qrels: (qid, docid) 唯一", [f"({q}, {d})" for (q, d), n in pairs.items() if n > 1])
+    _check(res, "qrels: docid 在 corpus 中", [f"({q}, {d})" for q, d, _ in qrels if d not in doc_ids])
+    _check(res, "qrels: qid 在 queries 中", sorted({q for q, _, _ in qrels if q not in qid_set}))
+    _check(res, "qrels: grade 為 grade_map 的值", [f"({q}, {d}) = {g}" for q, d, g in qrels if g not in grades])
+
+    judged = {q for q, _, _ in qrels}
+    relevant = {q for q, _, g in qrels if g >= binary_threshold}
+    _check(res, "qrels: 每個 query 都有標註", [
+        f"qid {q['qid']}" for q in queries if q["qid"] not in judged
+    ], WARN)
+    _check(res, f"qrels: 每個 query 至少一個 grade ≥ {binary_threshold} 的文件", [
+        f"qid {q['qid']}（{q['query']}）" for q in queries if q["qid"] in judged and q["qid"] not in relevant
+    ], WARN)
+
+    if expansion_dir is None or not expansion_dir.is_dir():
+        res.append((PASS, "expansions: 評估用擴展檔的 qid", f"略過：{expansion_dir} 不存在"))
+    else:
+        files = sorted(expansion_dir.glob("*.jsonl"))
+        bad: list[str] = []
+        for f in files:
+            with f.open(encoding="utf-8") as fh:
+                for n, line in enumerate(fh, 1):
+                    if not line.strip():
+                        continue
+                    qid = json.loads(line).get("qid")
+                    if qid is None:
+                        bad.append(f"{f.name}:{n} qid 為 null")
+                    elif str(qid) not in qid_set:
+                        bad.append(f"{f.name}:{n} qid {qid} 不在 queries 中")
+        _check(res, f"expansions: 評估用擴展檔的 qid（{len(files)} 個檔案）", bad)
+    return res
+
+
+# ---------- T01-04 統計 ----------
+
+def stats_rows(processed_dir: Path, binary_threshold: int) -> list[tuple[str, int, int]]:
+    """長度分布（以 `analyze()` 計算）→ [(statistic, value, count)]。
+
+    statistic：`query_length`、`relevant_per_query`（grade ≥ binary_threshold 的文件數）、
+    `field_length:<欄位>`（五個欄位與 contents）。value 為長度或文件數，count 為出現次數。
+    """
+    from qe_ir.api import ALL_FIELDS, analyze
+
+    docs = read_corpus(processed_dir / CORPUS_FILE)
+    queries = read_queries(processed_dir / QUERIES_FILE)
+    qrels = read_qrels(processed_dir / QRELS_FILE)
+    dists: dict[str, Counter] = {"query_length": Counter(len(analyze(q["query"])) for q in queries)}
+    rel = Counter(q for q, _, g in qrels if g >= binary_threshold)
+    dists["relevant_per_query"] = Counter(rel.get(q["qid"], 0) for q in queries)
+    for field in ALL_FIELDS:
+        dists[f"field_length:{field}"] = Counter(len(analyze(d[field])) for d in docs)
+    return [(name, v, c) for name, dist in dists.items() for v, c in sorted(dist.items())]
+
+
+def write_stats(rows: list[tuple[str, int, int]], path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh, lineterminator="\n")
+        w.writerow(["statistic", "value", "count"])
+        w.writerows(rows)
+    return path
+
+
 # ---------- 子命令介面（CONTRACTS §1.3） ----------
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -369,17 +756,43 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     p = sub.add_parser("inspect", help="schema 探查：檢查原始 CSV 並輸出 Markdown 報告")
     p.add_argument("--out", type=Path, default=None,
                    help="報告輸出路徑（預設 <output_dir>/data/schema_inspect.md）")
-    for name in ("build", "validate", "stats"):
-        sub.add_parser(name, help="尚未實作")
+    p = sub.add_parser("build", help="轉檔：queries.tsv → corpus.jsonl → qrels.tsv")
+    p.add_argument("--only", choices=BUILD_PARTS, default=None, help="只產出其中一個檔案")
+    p.add_argument("--raw-dir", type=Path, default=None, help="原始 CSV 目錄（預設 [data] raw_dir）")
+    p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [data] processed_dir）")
+    p = sub.add_parser("validate", help="驗證處理後的 corpus、queries、qrels 與評估用擴展檔")
+    p.add_argument("--dir", type=Path, default=None, help="處理後資料目錄（預設 [data] processed_dir）")
+    p.add_argument("--expansion-dir", type=Path, default=None, help="擴展檔目錄（預設 [qe] expansion_dir）")
+    p = sub.add_parser("stats", help="資料統計 CSV（query 長度、每個 query 的相關文件數、各欄位長度）")
+    p.add_argument("--dir", type=Path, default=None, help="處理後資料目錄（預設 [data] processed_dir）")
+    p.add_argument("--out", type=Path, default=None, help="輸出路徑（預設 <output_dir>/data/data_stats.csv）")
 
 
 def run(args: argparse.Namespace) -> int:
     from qe_ir.config import load_config
 
-    if args.action != "inspect":
-        print(f"data {args.action}：尚未實作")
-        return 2
     cfg = load_config()
+    if args.action == "inspect":
+        return _run_inspect(cfg, args)
+    processed = getattr(args, "dir", None) or cfg.path("data", "processed_dir")
+    if args.action == "build":
+        return _run_build(cfg, args)
+    if args.action == "validate":
+        results = validate(processed, cfg.get("eval", "grade_map"), cfg.get("eval", "binary_threshold"),
+                           args.expansion_dir or cfg.path("qe", "expansion_dir"))
+        for level, name, detail in results:
+            print(f"{level}  {name}" + (f"：{detail}" if detail else ""))
+        n_fail = sum(1 for r in results if r[0] == FAIL)
+        n_warn = sum(1 for r in results if r[0] == WARN)
+        print(f"結果：{n_fail} FAIL、{n_warn} WARN")
+        return 1 if n_fail else 0
+    out = args.out or cfg.path("paths", "output_dir") / "data" / "data_stats.csv"
+    write_stats(stats_rows(processed, cfg.get("eval", "binary_threshold")), out)
+    print(f"已寫出 {out}")
+    return 0
+
+
+def _run_inspect(cfg, args: argparse.Namespace) -> int:
     raw_dir = cfg.path("data", "raw_dir")
     license_path = cfg.path("data", "license_file")
     for name in EXPECTED_COLUMNS:
@@ -391,4 +804,26 @@ def run(args: argparse.Namespace) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render_report(findings), encoding="utf-8")
     print(f"已寫出 {out}")
+    return 0
+
+
+def _run_build(cfg, args: argparse.Namespace) -> int:
+    raw_dir = args.raw_dir or cfg.path("data", "raw_dir")
+    out_dir = args.out_dir or cfg.path("data", "processed_dir")
+    for name in ("query.csv", "product.csv", "label.csv"):
+        if not (raw_dir / name).is_file():
+            print(f"找不到 {raw_dir / name}；請依 docs/DATA.md 手動下載 WANDS")
+            return 1
+    summary = build(cfg, raw_dir, out_dir, args.only)
+    if "queries" in summary:
+        print(f"queries：{summary['queries']} 個 → {out_dir / QUERIES_FILE}")
+    if "documents" in summary:
+        f = summary["features"]
+        print(f"corpus：{summary['documents']} 篇 → {out_dir / CORPUS_FILE}")
+        print(f"  features pair：共 {f['pairs']}，丟掉 {f['dropped']}，只留 attribute {f['attr_only']}")
+    if "qrels" in summary:
+        q = summary["qrels"]
+        print(f"qrels：去重前 {q['labels']} 筆，去重後 {q['pairs']} 筆 → {out_dir / QRELS_FILE}")
+        print(f"  重複 {q['duplicate_pairs']} 組（其中 {q['conflicting_pairs']} 組標註互相矛盾），"
+              f"規則 {cfg.get('data', 'qrels_dedup')}")
     return 0

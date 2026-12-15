@@ -8,6 +8,12 @@ dataset = "wands"
 raw_dir = "dataset/raw"                 # 手動下載，見 docs/DATA.md
 license_file = "dataset/LICENSE"
 processed_dir = "output/processed/wands"
+# T01-02 features 篩選（D-09）：值為 drop 清單者整個 pair 丟掉；值為 attr-only 清單者只留 attribute。
+# 兩個清單都設 [] = 不篩選（features 原樣進 corpus）。
+features_drop_values = ["no"]
+features_attr_only_values = ["yes"]
+# T01-03 重複標註的去重規則（D-23；預設值，可在 config 修改）：max（最高 grade）／last（label id 最大）／majority（多數，平手取最高）
+qrels_dedup = "max"
 
 [analyze]                               # 本區段的 hash 即 analyzer_ver（T02-01）
 stemming = true                         # 細節依 D-10（⏳）
