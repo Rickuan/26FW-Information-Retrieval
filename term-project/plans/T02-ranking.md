@@ -3,7 +3,7 @@
 > 任務與 DoD 見 [TASKS_A](../docs/TASKS_A.md)；介面見 [API.md](../docs/API.md)；公式與固定參數見 [CONTRACTS §6](../docs/CONTRACTS.md#6-排序模型定義)、D-11～D-13（不調整）；Pyserini 比對指標見 [CONTRACTS §9-2](../docs/CONTRACTS.md#9-技術注意事項)。
 > 程式：`analyze.py`（T02-01）、`index.py`（T02-02）、`rank.py`（T02-03～05）、`verify.py`（T02-06、07）、`runs.py`（`run` 子命令）、`api.py`（接上正式版）；測試為同目錄的 `*.test.py`。
 > 決策已定案（2026-12-15）：D-10（analyze 規則）、D-14／D-32（依賴與 Java）、D-15（門檻）、D-33（`open_engine("index")`），內容見 [DECISIONS](../docs/DECISIONS.md)。
-> 正式引擎以 `EngineContract` 子類別驗收；尚未實作的 model／explain 在子類別以 `@unittest.skip("T02-0x")` 覆寫，`RankContractTest` 的 skip **最遲 T02-05 全部移除**（`IndexContractTest` 包的是沒有 search／explain 的 `Index`，這些項目永遠 skip）；不修改 `testing.py` 的斷言。
+> 正式引擎以 `EngineContract` 子類別驗收；尚未實作的 model／explain 在子類別以 `@unittest.skip("T02-0x")` 覆寫，`RankContractTest` 的 skip **最遲 T02-05 全部移除**（`IndexContractTest` 只繼承文件與統計部分的 `IndexContract`，沒有 skip）；不修改 `testing.py` 的斷言。
 
 ## 0. 真實資料統計（analyze 設計依據）
 
@@ -57,7 +57,7 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **計分**：載入時為每個 model 算一次「impact 陣列」（與 contents postings 對齊，`impact = term_score(t, d)`），查詢時 `scores[post_doc] += w_t · impact`（numpy，N 維向量）。四個 model 共用這條路徑，所以 T02-04 只需要新增 impact 函式。
 - **排序**：取分數 > 0 的文件，先用 numpy 找出 k 筆附近的候選（含所有與第 k 名同分的文件），再交給 `api.rank`，保證同分規則與 stub、run 檔完全一致。
 - **`run` 子命令**（`runs.py`）：`run --model bm25 [--variant base]` → `output/runs/wands__bm25__none__base.trec` + `.meta.json`（`runs.build_meta`，depth 取自 `[output]`）。
-- **`api.open_engine("index", corpus_path=None, cfg=None)`**：`corpus_path` 為 None 時載入 `[index] dir/{ds}/{analyzer_ver}/`（不存在 → 錯誤訊息提示 `index build`）；有給 → 在記憶體中建索引（測試、fixture demo）。這是 API.md 的新增項目（見決策 4）。
+- **`api.open_engine("index", corpus_path=None, cfg=None)`**：`corpus_path` 為 None 時載入 `[index] dir/{ds}/{analyzer_ver}/`（不存在 → 錯誤訊息提示 `index build`）；有給 → 在記憶體中建索引（測試、fixture demo）。這是 API.md 的新增項目（D-33）。
 - **預估**：原型以純 Python dict 跑 480 個 query 要 64 s（p50 114 ms、p95 386 ms）；numpy 版本預估 **< 10 s**（含 analyze），QE 的長 query（30–50 詞）每個 < 50 ms。實測值於 T04-04 記錄。
 - **DoD 驗證**：`rank.test.py` 在 fixture 上逐 query 比對 BM25 與 stub（≤ 1e-6）、決定性、k 截斷；WANDS 上產出 run 並以 `runs.read_run` 驗證格式。idf 已於 D-13 定案，不需要另記。
 - **實測結果（`a2-e6fa669f1b33`）**：載入 0.79 s、BM25 impact 0.13 s；480 個 query 共 0.39 s、p50 0.79 ms、p95 1.09 ms、max 18 ms（原型純 Python 為 64 s）。ranx 粗算 nDCG@10 0.709、Recall@100 0.380、MAP 0.574；query 383（`minnestrista`）沒有任何命中。
@@ -97,6 +97,7 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **`search_text`**：`search(Counter(analyze(text)))`。**`explain`**：以純 Python 依同一組公式逐 (詞, 欄位) 計算，不走 impact 陣列；BM25F-a 依各欄位對 tf̃ 的貢獻按比例分配（同 stub、API.md）。
 - **收尾**：移除所有 skip；`api.open_engine` 預設仍是 `"stub"`；更新 API.md（`"index"` 用法、analyze 規則摘要、範例輸出）。
 - **DoD 驗證**：正式引擎通過 `EngineContract` 全部測試（含 explain 加總 ≤ 1e-9）。
+- **結果**：`RankContractTest` 沒有任何 skip；explain 與 stub 逐項一致；加總與 search 的最大差異 fixture ≤ 3.6e-15、WANDS（480 query × 4 model × top-10）≤ 2.8e-14；每次 explain 0.06～0.18 ms。
 
 ## 8. 新增依賴
 
@@ -126,4 +127,4 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - [x] T02-06 Pyserini：`verify pyserini`、Lucene 原始分數比對與長度診斷、結果記入 D-15
 - [x] T02-07 健全性檢查：`verify sanity`、meta 缺索引位置的錯誤訊息、結論記為 D-34
 - [x] T02-04 VSM、BM25F-a、BM25F-b：三個 impact 函式、移除 search 系列 skip、三個 WANDS run
-- [ ] T02-05 `explain()`：逐 (詞, 欄位) 拆解、移除所有 skip、API.md 收尾
+- [x] T02-05 `explain()`：逐 (詞, 欄位) 拆解、移除所有 skip、API.md 收尾

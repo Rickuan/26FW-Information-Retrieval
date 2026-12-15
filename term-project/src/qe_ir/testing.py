@@ -3,7 +3,9 @@
 - fixture 路徑：`fixtures_dir()`、`fixture_path(...)`，根目錄取自 config `[paths] fixtures_dir`。
 - fixture 讀取：`load_corpus()`、`load_queries()`、`load_qrels()`、`load_expansions(method)`。
 - `EngineContract`：CONTRACTS §5 介面契約測試（mixin）。任何引擎只要寫一個子類別、實作
-  `make_engine()`，就能跑同一組測試；結果會與 stub 參考實作逐一比對（誤差 ≤ `TOL`）：
+  `make_engine()`，就能跑同一組測試；結果會與 stub 參考實作逐一比對（誤差 ≤ `TOL`）。
+  它繼承 `IndexContract`（analyze、docids、doc_vector、collection_stats），再加上 search 與 explain；
+  只提供文件與統計、沒有 search／explain 的物件（例：`qe_ir.index.Index`）只繼承 `IndexContract`：
 
       class RankContractTest(EngineContract, unittest.TestCase):
           def make_engine(self):
@@ -157,8 +159,12 @@ def regenerate_fixture_expansions(write: bool = False) -> dict[str, list[dict[st
 
 # ---------- CONTRACTS §5 介面契約測試 ----------
 
-class EngineContract:
-    """mixin：子類別同時繼承 unittest.TestCase，並實作 make_engine()。"""
+class IndexContract:
+    """mixin：文件與統計的契約測試（analyze、docids、doc_vector、collection_stats）。
+
+    子類別同時繼承 unittest.TestCase，並實作 make_engine()；回傳的物件只需要 analyzer_ver、docids、
+    doc_vector、collection_stats。
+    """
 
     def make_engine(self):  # pragma: no cover - 由子類別實作
         raise NotImplementedError
@@ -167,7 +173,6 @@ class EngineContract:
         self.engine = self.make_engine()
         self.ref = reference_engine()
         self.corpus = {d["id"]: d for d in load_corpus()}
-        self.queries = fixture_weighted_queries()
 
     # --- analyze ---
 
@@ -224,6 +229,18 @@ class EngineContract:
                 self.assertAlmostEqual(st.avg_len, st.total_terms / st.num_docs, delta=TOL)
                 self.assertAlmostEqual(sum(st.lm(t) for t in cf), 1.0, delta=TOL)
                 self.assertEqual(st.lm("no-such-term-xyz"), 0.0)
+
+
+
+class EngineContract(IndexContract):
+    """mixin：CONTRACTS §5 的完整契約測試 = `IndexContract` + search、search_text、explain。
+
+    子類別同時繼承 unittest.TestCase，並實作 make_engine()。
+    """
+
+    def setUp(self) -> None:  # noqa: D401
+        super().setUp()
+        self.queries = fixture_weighted_queries()
 
     # --- search ---
 

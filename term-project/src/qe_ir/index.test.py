@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from qe_ir import api
 from qe_ir import index as ix
-from qe_ir.testing import TOL, EngineContract, fixture_path, load_corpus, reference_engine
+from qe_ir.testing import TOL, IndexContract, fixture_path, load_corpus, reference_engine
 
 
 def fixture_index() -> ix.Index:
@@ -176,26 +176,15 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(d.parts[-3:], ("indexes", "wands", "a2-x"))
 
 
-_SEARCH = "Index 不提供 search；由 rank.test.py 的 RankContractTest 驗收"
-_EXPLAIN = "Index 不提供 explain；由 rank.test.py 的 RankContractTest 驗收（T02-05）"
-
-
-class IndexContractTest(EngineContract, unittest.TestCase):
+class IndexContractTest(IndexContract, unittest.TestCase):
     """CONTRACTS §5 契約測試中索引負責的部分（analyze、docids、doc_vector、collection_stats）。
 
-    `Index` 本身沒有 search／explain，這些項目永遠 skip，由包住它的 `RankEngine`（rank.test.py）驗收。
+    `Index` 沒有 search／explain，所以只繼承 `IndexContract`；search 與 explain 由包住它的 `RankEngine`
+    在 rank.test.py 的 `RankContractTest`（完整的 `EngineContract`）驗收。
     """
 
     def make_engine(self):
         return fixture_index()
-
-    for _name in ("test_search_format_and_order", "test_search_matches_reference", "test_search_k_is_prefix",
-                  "test_search_is_linear_in_query_weights", "test_search_ties_break_by_docid",
-                  "test_search_edge_cases", "test_search_is_deterministic", "test_search_text_equals_search_on_tf"):
-        locals()[_name] = unittest.skip(_SEARCH)(lambda self: None)
-    for _name in ("test_explain_sums_to_search_score", "test_explain_fields_by_model", "test_explain_non_matching_doc"):
-        locals()[_name] = unittest.skip(_EXPLAIN)(lambda self: None)
-    del _name
 
 
 if __name__ == "__main__":

@@ -9,12 +9,15 @@ T02-03（plans/T02-ranking.md §3）：正式引擎 `RankEngine`。
   所以 `score(d) = Σ_t w_t · term_score(t, d)`（§5 線性計分）。公式與 stub 相同（運算順序也相同）。
 - idf：BM25 類 ln(1 + (N − df + 0.5)/(df + 0.5))，df、N 取自 contents（D-13）。
 - 欄位模型（bm25f_a、bm25f_b）：各欄位的 postings 依 (詞, 文件) 對齊到 contents postings 後累加。
+- `explain`（T02-05）：不走 impact 陣列，以純 Python 依同一組公式逐 (詞, 欄位) 重算（與 stub 相同的順序），
+  因此「各項加總 = search 分數」是兩條獨立計算路徑的交叉檢查。
 - 排序：分數 > 0 的文件中，先以 numpy 取出所有可能進入前 k 名的候選（含與第 k 名同分者），
   再交給 `api.rank`，保證同分規則與 stub、run 檔一致。
 """
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
@@ -24,7 +27,6 @@ import numpy as np
 from qe_ir import api
 from qe_ir.index import Index
 
-IMPLEMENTED_MODELS = ("vsm", "bm25", "bm25f_a", "bm25f_b")  # 全部 model（T02-03 bm25；T02-04 其餘三個）
 
 
 class RankEngine:
@@ -158,8 +160,6 @@ class RankEngine:
         """model 的 impact 陣列（與 contents postings 對齊）；第一次呼叫時計算並快取。"""
         api.validate_model(model)
         if model not in self._impacts:
-            if model not in IMPLEMENTED_MODELS:
-                raise NotImplementedError(f"model {model!r} 尚未實作（T02-04）")
             self._impacts[model] = getattr(self, f"_impact_{model}")()
         return self._impacts[model]
 
@@ -192,8 +192,100 @@ class RankEngine:
         return api.rank([(self._docids[i], float(scores[i])) for i in cand.tolist()], k)
 
     def search_text(self, text: str, model: str, k: int = 1000) -> list[tuple[str, float]]:
-        """analyze(text) 的原始 tf 當權重（§5）。T02-05 一併以契約測試驗收。"""
+        """analyze(text) 的原始 tf 當權重（§5）。"""
         return self.search(dict(Counter(api.analyze(text))), model, k)
+
+    # ---------- explain（T02-05） ----------
+
+    def _tf(self, field: str, row: int, tid: int) -> int:
+        """文件 row 在 field 中詞 tid 的 tf（forward CSR 內 term id 遞增，二分搜尋）。"""
+        fi = self.index.fields[field]
+        lo, hi = int(fi.doc_ptr[row]), int(fi.doc_ptr[row + 1])
+        i = lo + int(np.searchsorted(fi.fwd_term[lo:hi], tid))
+        return int(fi.fwd_tf[i]) if i < hi and fi.fwd_term[i] == tid else 0
+
+    def _len(self, field: str, row: int) -> int:
+        return int(self.index.fields[field].doc_len[row])
+
+    def _scalar_idf_bm25(self, tid: int) -> float:
+        n, df = self.index.num_docs, int(self._contents.df[tid])
+        return math.log(1 + (n - df + 0.5) / (df + 0.5))
+
+    def _scalar_idf_vsm(self, tid: int) -> float:
+        n, df = self.index.num_docs, int(self._contents.df[tid])
+        return math.log10(n / df) if df > 0 else 0.0
+
+    def _doc_norm_vsm(self, row: int) -> float:
+        """‖d‖ = sqrt(Σ_t ((1 + log10 tf) · log10(N/df))²)，在 contents 上（與 stub 相同的逐詞累加）。"""
+        c = self._contents
+        lo, hi = int(c.doc_ptr[row]), int(c.doc_ptr[row + 1])
+        total = 0.0
+        for t, tf in zip(c.fwd_term[lo:hi].tolist(), c.fwd_tf[lo:hi].tolist()):
+            total += ((1 + math.log10(tf)) * self._scalar_idf_vsm(t)) ** 2
+        return math.sqrt(total)
+
+    def _parts(self, model: str, tid: int, row: int) -> list[tuple[str, float, dict[str, float]]]:
+        """[(欄位, 分到的 term_score, 細節)]；加總 = term_score(t, d)。公式同 CONTRACTS §6 與 stub。"""
+        if model == "vsm":
+            tf = self._tf("contents", row, tid)
+            if tf == 0:
+                return []
+            idf, d_norm = self._scalar_idf_vsm(tid), self._doc_norm_vsm(row)
+            if d_norm == 0:
+                return []
+            return [("contents", idf * (1 + math.log10(tf)) * idf / d_norm, {"tf": tf, "idf": idf, "doc_norm": d_norm})]
+        if model == "bm25":
+            tf = self._tf("contents", row, tid)
+            if tf == 0:
+                return []
+            idf, length = self._scalar_idf_bm25(tid), self._len("contents", row)
+            avglen = self.collection_stats("contents").avg_len
+            norm = 1 - self.b + self.b * length / avglen
+            score = idf * tf * (self.k1 + 1) / (tf + self.k1 * norm)
+            return [("contents", score, {"tf": tf, "idf": idf, "len": length, "avglen": avglen})]
+        per_field = []
+        for f in api.FIELDS:
+            tf_f = self._tf(f, row, tid)
+            if tf_f == 0:
+                continue
+            len_f, avglen_f = self._len(f, row), self.collection_stats(f).avg_len
+            norm_f = 1 - self.b + self.b * len_f / avglen_f
+            per_field.append((f, tf_f, len_f, avglen_f, norm_f))
+        if not per_field:
+            return []
+        idf = self._scalar_idf_bm25(tid)
+        if model == "bm25f_b":
+            return [(f, self.field_weights[f] * (idf * tf_f * (self.k1 + 1) / (tf_f + self.k1 * norm_f)),
+                     {"tf": tf_f, "idf": idf, "len": len_f, "avglen": avglen_f, "w": self.field_weights[f]})
+                    for f, tf_f, len_f, avglen_f, norm_f in per_field]
+        # bm25f_a：先合併 tf 再飽和，本身不可加；依各欄位對 tf̃ 的貢獻按比例分配（API.md）
+        field_tf = [(f, self.field_weights[f] * tf_f / norm_f, tf_f, len_f, avglen_f)
+                    for f, tf_f, len_f, avglen_f, norm_f in per_field]
+        tf_tilde = sum(x[1] for x in field_tf)
+        score = idf * tf_tilde / (self.k1 + tf_tilde)
+        return [(f, score * part / tf_tilde, {"tf": tf_f, "len": len_f, "avglen": avglen_f,
+                                              "w": self.field_weights[f], "idf": idf, "tf_tilde": tf_tilde})
+                for f, part, tf_f, len_f, avglen_f in field_tf]
+
+    def explain(self, query: Mapping[str, float], docid: str, model: str) -> api.Explanation:
+        """score(d) = Σ_t w_t · term_score(t, d) 逐 (詞, 欄位) 拆解（§5）；各項加總 = search 給的分數。
+
+        詞依字串排序、欄位依 api.FIELDS 順序；不含任何 query 詞的文件 score = 0、items = ()。
+        """
+        api.validate_model(model)
+        q = api.validate_query(query)
+        if docid not in self.index.doc_index:
+            raise KeyError(f"未知的 docid：{docid}")
+        row = self.index.doc_index[docid]
+        items = []
+        for term in sorted(q):
+            tid = self.index.term_id.get(term)
+            if tid is None:
+                continue
+            for f, part, details in self._parts(model, tid, row):
+                items.append(api.ExplanationItem(term, f, q[term], q[term] * part, details))
+        score = float(sum(item.contribution for item in items))
+        return api.Explanation(docid, model, score, tuple(items))
 
 
 def open_index_engine(corpus_path: Any = None, cfg: Any = None) -> RankEngine:

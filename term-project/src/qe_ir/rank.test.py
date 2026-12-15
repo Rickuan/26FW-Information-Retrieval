@@ -219,18 +219,43 @@ class RunCommandTest(unittest.TestCase):
             self.assertEqual(runs.run(argparse.Namespace(**{**vars(args), "grid": True})), 2)
 
 
-_EXPLAIN = "explain（T02-05）"
+class ExplainTest(unittest.TestCase):
+    """explain 與 stub 的拆解逐項一致（詞、欄位、貢獻），且加總 = search 分數。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine = fixture_engine()
+        cls.ref = reference_engine()
+
+    def test_items_match_stub(self) -> None:
+        for model in api.MODELS:
+            for q in fixture_weighted_queries():
+                for docid in self.ref.docids():
+                    with self.subTest(model=model, query=q, docid=docid):
+                        got, want = self.engine.explain(q, docid, model), self.ref.explain(q, docid, model)
+                        self.assertEqual([(i.term, i.field) for i in got.items], [(i.term, i.field) for i in want.items])
+                        for gi, wi in zip(got.items, want.items):
+                            self.assertAlmostEqual(gi.contribution, wi.contribution, delta=TOL)
+                            self.assertEqual(gi.query_weight, wi.query_weight)
+                        self.assertAlmostEqual(got.score, want.score, delta=TOL)
+
+    def test_details(self) -> None:
+        ex = self.engine.explain({"red": 1.0}, "3", "bm25f_a")
+        self.assertTrue(ex.items)
+        for item in ex.items:
+            self.assertLessEqual({"tf", "len", "avglen", "w", "idf", "tf_tilde"}, set(item.details))
+        self.assertEqual(self.engine.explain({"no-such-term-xyz": 1.0}, "3", "bm25").items, ())
+        with self.assertRaises(ValueError):
+            self.engine.explain({"red": 1.0}, "3", "bm99")
+        with self.assertRaises(ValueError):
+            self.engine.explain({"red": -1.0}, "3", "bm25")
 
 
 class RankContractTest(EngineContract, unittest.TestCase):
-    """CONTRACTS §5 契約測試（全部 model 的 search 已驗收）；explain 在 T02-05 取消 skip。"""
+    """CONTRACTS §5 契約測試：正式引擎通過全部項目（T02-05 起沒有任何 skip）。"""
 
     def make_engine(self):
         return fixture_engine()
-
-    for _name in ("test_explain_sums_to_search_score", "test_explain_fields_by_model", "test_explain_non_matching_doc"):
-        locals()[_name] = unittest.skip(_EXPLAIN)(lambda self: None)
-    del _name
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 在 WANDS 上以自寫 BM25 為 baseline，比較 Rocchio、RM3、LLM-QE，並比較 TF-IDF VSM 與兩種 BM25F。專案全貌見 [docs/OVERVIEW.md](docs/OVERVIEW.md)，規格見 [docs/CONTRACTS.md](docs/CONTRACTS.md)，開發規則見 [AGENTS.md](AGENTS.md)。
 
-> 狀態：資料處理（T01）、`analyze()`、索引、BM25 baseline、Pyserini 驗證與健全性檢查（T02-01～T02-03、T02-06、T02-07）已完成。各子命令的實作進度見 `uv run python src/main.py --help` 與 [docs/TASKS_A.md](docs/TASKS_A.md)、[docs/TASKS_B.md](docs/TASKS_B.md)。
+> 狀態：資料處理（T01）與排序引擎 T02-01～T02-07 已完成；正式引擎支援四個 model（vsm、bm25、bm25f_a、bm25f_b）與 `explain`。各子命令的實作進度見 `uv run python src/main.py --help` 與 [docs/TASKS_A.md](docs/TASKS_A.md)、[docs/TASKS_B.md](docs/TASKS_B.md)。
 
 ## 快速開始
 
@@ -59,7 +59,11 @@ uv run python src/main.py index info      # 顯示 meta；確認 analyzer_ver �
 ```sh
 uv run python src/main.py run --model bm25
 # → output/runs/wands__bm25__none__base.trec 與 .meta.json；終端印出 480 個 query 的總時間與 p50／p95
+for m in vsm bm25f_a bm25f_b; do uv run python src/main.py run --model $m; done
+# → output/runs/wands__vsm__none__base.trec、wands__bm25f_a__none__w32211.trec、wands__bm25f_b__none__w32211.trec（各附 .meta.json）
 ```
+
+run 名稱為 `{dataset}__{model}__none__{variant}`（CONTRACTS §4）：vsm、bm25 的 variant 為 `base`；bm25f_a、bm25f_b 為 `w32211`，即欄位權重 name 3、class 2、category 2、description 1、features 1（`config.toml` 的 `[rank.field_weights]`）。
 
 程式中使用同一個索引：
 

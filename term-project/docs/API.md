@@ -1,7 +1,7 @@
 # 引擎介面（API）
 
 > 給成員 B：Rocchio、RM3、LLM 後處理、composer、評估與分析只透過本文件的介面存取索引與文字處理（CONTRACTS §5）。規格以 [CONTRACTS](CONTRACTS.md) 為準；本文件說明怎麼呼叫。
-> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。正式引擎支援全部四個 model（T02-04）；`explain` 於 T02-05 加入；呼叫端不用改。
+> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。兩者實作本文件的全部介面（四個 model、`explain`），通過同一組契約測試（`qe_ir.testing.EngineContract`），fixture 上分數一致（誤差 ≤ 1e-6）；換引擎時呼叫端不用改。
 
 ## 快速開始
 
@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # 測試檔的匯
 from qe_ir import api
 
 engine = api.open_engine("stub")            # fixture 的 10 篇文件；k1、b、欄位權重取自 config.toml [rank]
+# WANDS：engine = api.open_engine("index")    # 正式引擎，載入 index build 建好的索引（README 快速開始）
 
 api.analyze("Red Velvet Sofas")             # ['red', 'velvet', 'sofa']
 engine.search_text("red sofa", "bm25", k=3)
@@ -130,7 +131,8 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 
 - `score` 與 `sum(i.contribution for i in items)` 都等於 `search` 給同一篇文件的分數（CONTRACTS §5）。
 - `field`：`vsm`、`bm25` 只有 `contents`；`bm25f_b` 為各欄位的 `w_f · BM25_f`；`bm25f_a` 先合併 tf 再飽和，本身不可加，因此依各欄位對 tf̃ 的貢獻**按比例分配**（加總仍等於分數）。
-- 文件不含任何 query 詞時：`score == 0.0`、`items == ()`。未知 docid → `KeyError`。
+- 文件不含任何 query 詞時：`score == 0.0`、`items == ()`。未知 docid → `KeyError`；未知 model 或不合法的 query → `ValueError`（同 `search`）。
+- `items` 依詞（字串）排序，同一詞內依欄位順序（`FIELDS`）；stub 與正式引擎的拆解逐項相同。正式引擎的拆解以純 Python 逐項重算，不依賴檢索用的向量化計算。
 
 ## 測試 helper（`qe_ir.testing`）
 
