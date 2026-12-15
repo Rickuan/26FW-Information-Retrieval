@@ -15,7 +15,7 @@
 | D-06 | 運算資源（RAM、磁碟）、Python 版本 | 假設僅 CPU；Python 依 repo 設定 | 共同 | ⏳ | T04-04 |
 | D-07 | 報告語言、格式與交付規範 | 依課程規定 | 共同 | ⏳ | T08-01、T08-04 |
 | D-08 | 資料授權與引用（WANDS） | MIT License；來源 commit、引用格式記錄於 [DATA.md](DATA.md) | A | ✅ | T01-01 |
-| D-09 | 文件欄位組成 | 分欄位 name、class、category（保留 `/` 分層）、description、features，外加串接欄位 `contents`（依 T01-01 確認欄位存在） | A | ✅ | T01-02 |
+| D-09 | 文件欄位組成 | 分欄位 name、class、category（保留 `/` 分層）、description、features，外加串接欄位 `contents`（依 T01-01 確認欄位存在）；T01 的處理規則見決策紀錄 2026-12-15 | A | ✅ | T01-02 |
 | D-10 | `analyze()` 細節（tokenizer、stemmer、停用詞、大小寫、`/` 與 `:` 的處理） | 延續 HW1/HW2 的作法為起點 | A | ⏳ | T02-01 |
 | D-11 | BM25 的 k1、b | k1=1.2、b=0.75（[CONTRACTS §6](CONTRACTS.md#6-排序模型定義)） | 共同 | ✅ | T00-02、T02-03、T02-06 |
 | D-12 | 欄位權重 | name 3、class 2、category 2、features 1、description 1（[CONTRACTS §6](CONTRACTS.md#6-排序模型定義)） | 共同 | ✅ | T00-02、T02-04 |
@@ -29,13 +29,15 @@
 | D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | — | B | ⚠️ 待 B 定值 | T05-05 |
 | D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | — | B | ⚠️ 待 B 定值 | T05-06 |
 | D-22 | QE 是否疊在 BM25F 上 | 由 A、B 共同決定是否做；若做，由 B 執行 | 共同 | ⚠️ 待共同確認 | T05-12 |
-| D-23 | 分級映射與二元門檻 | 預設見 [CONTRACTS §10](CONTRACTS.md#10-評估協議) | B | ⚠️ 待 B 確認 | T06-01、T01-03、T06-02 |
+| D-23 | 分級映射與二元門檻；qrels 去重；無相關文件的 query | 預設值，可在 config 修改：映射見 [CONTRACTS §10](CONTRACTS.md#10-評估協議)；去重取最高 grade；query 366 照實保留（決策紀錄 2026-12-15） | B | ✅（預設值） | T06-01、T01-03、T01-04、T06-02 |
 | D-24 | 指標集合與 MAP 截斷深度 | nDCG@10、Recall@100、MAP、judged@10；MAP 深度預設同 run 深度（1000） | B | ⏳ | T06-02 |
 | D-25 | 切分策略 | 見 [CONTRACTS §10](CONTRACTS.md#10-評估協議) | 共同 | ✅ | T06、T04-06 |
 | D-26 | 顯著性檢定方法、α、多重比較校正 | paired test、α=0.05、做校正 | B | ⏳ | T06-03 |
 | D-27 | 贏/輸/平門檻 ε | 0.01 | B | ⏳ | T07-01 |
 | D-28 | Demo 是否即時呼叫 LLM | 允許，僅限 demo（[CONTRACTS §9](CONTRACTS.md#9-技術注意事項) 第 7 點） | A（需 B 配合 T05-08） | ✅ | T03-01、T05-08 |
 | D-29 | Web demo 框架 | —（若框架需要模板，放 `src/templates/`） | A | ⏳ | T03-01 |
+| D-30 | CONTRACTS 與 API.md 的分工；run 檔深度 | 介面簽名與屬性名稱只寫在 [API.md](API.md)，CONTRACTS §5 只留原則；run 檔每個 query 最多 1000 筆、只輸出分數 > 0 的文件 | A | ✅ | — |
+| D-31 | T01 的輸出範圍 | `data stats` 只輸出 CSV，不畫圖、不加 matplotlib；不產生 `build_meta.json`，真實資料的數字寫進 `docs/data_report.md` | A | ✅ | T01-04 |
 
 ## 決策紀錄
 
@@ -63,3 +65,7 @@
 | 2026-12-11 | D-08 | WANDS 為 MIT License（`Copyright (c) 2021 ecir2022`）；使用 commit `3b74dcf`；引用 ECIR 2022 論文（[DATA.md](DATA.md)） | A | T01-01 探查 `dataset/LICENSE`，與 GitHub 偵測的 SPDX 一致 |
 | 2026-12-11 | D-13 | （補充）BM25、BM25F-a、BM25F-b 共用 idf(t) = ln(1 + (N − df + 0.5) / (df + 0.5))（Lucene 版）；df 與 N 一律取自串接欄位 contents。**於任何實驗結果產生前固定**；T00-03 的 stub 即依此實作 | A | idf 恆為正；與 Pyserini／Lucene 相同，有利於 T02-06 的 D-15 比對；BM25F 的標準做法是共用文件層級的 idf，三個模型的差異只來自 tf 與長度正規化 |
 | 2026-12-11 | D-13 | （補充，VSM 權重方案，原訂 T02-04 記錄）term_score(t, d) = idf(t) · (1 + log10 tf) · idf(t) / ‖d‖，idf = log10(N/df)（df 取自 contents），‖d‖ 為文件 ltc 向量長度；query 權重 w_t 由呼叫端提供（`search_text` 為原始 tf），不做 query 長度正規化 | A | 延續 HW2 的 ltc 文件權重，同時符合 CONTRACTS §5 的線性形式 Σ w_t · term_score；query 長度正規化不影響排序 |
+| 2026-12-15 | D-30 | 修正 CONTRACTS 兩處：(1) §2 run 檔由「top-1000」改為「每個 query 最多 1000 筆（只輸出分數 > 0 的文件，可能少於 1000 筆或沒有任何列）」；(2) §5 刪除介面簽名表，只保留原則（只能透過 API 存取索引、`analyze` 唯一文字處理、線性計分、排序規則、拆解加總、同一組契約測試），簽名、回傳型別、屬性名稱與錯誤處理改以連結指向 [API.md](API.md)，不再重複；API.md「需要成員 B 確認的事項」第 3 點同步更新 | A | (1) 與 stub、`runs.write_run` 的既有行為一致（API.md 待確認事項 3）；(2) 同一份規格寫在兩處容易不同步，API.md 是 T00-03 的交付物且有契約測試對應 |
+| 2026-12-15 | D-09 | （補充，T01-02／T01-03）(1) qid、docid 一律當**字串**處理，`query_id` 不連續，不得假設為連續整數；(2) corpus **保留原文**，大小寫、標點等正規化一律交給 `analyze()`（T02-01）；例外是 features 的篩選規則，它屬於「選哪些內容進 corpus」，在 corpus 階段處理；(3) category 以 ` / `（前後有空白）切分層級，層名本身含 `/`（如 `A/V Component Shelving`）不切開；corpus 依 CONTRACTS §2 存原始字串；(4) product_class 多值（`\|` 分隔）保留全部的值；(5) features（config 選項）：值為 `no` 的 pair 整個丟掉、值為 `yes` 的 pair 只保留 attribute 名稱、其他 pair 保留 attribute + 值；`attr:value` 與 `attr : value` 都要正確解析（以第一個 `:` 切 attribute／value，兩邊去空白）；多個冒號時 value 為第一個 `:` 之後的全部；空 attribute 的 yes pair 整個丟掉，空 attribute 或空 value 的其他 pair 原文保留；沒有 `:` 的 pair 原文保留；保留的 pair 一律用原文，以 `\|` 接回；drop／attr-only 的值清單為 `[data]` 的 config 選項；(6) `query_class` 缺值輸出空字串 | A | (1) 避免 `"100"`／`100` 混用與錯誤的連續編號假設（data_report §2）；(2) 單一文字處理原則（CONTRACTS §5、§9-1）；(5) 46% 的 pair 為 yes/no（data_report §4），`attr : no` 會讓 attribute 名稱成為假命中，`yes` 的資訊在 attribute 名稱本身 |
+| 2026-12-15 | D-23 | 以下皆為**預設值，可在 config 修改**（`[data]`、`[eval]`）：(1) 重複標註去重 `[data] qrels_dedup`，預設 `max`（取最高 grade；另可選 `last`、`majority`）；(2) 沒有相關文件的 query（WANDS query 366）：qrels 照實輸出，T01-04 驗證器只警告、不失敗；(3) 等級映射沿用 `[eval]` 預設 Exact=2、Partial=1、Irrelevant=0 | A | 讓 T01-03 不被阻塞；改設定只需改 config、重跑 `data build`，不需改程式（data_report 待決事項 1、2） |
+| 2026-12-15 | D-31 | T01-04 的 `data stats` 只輸出 CSV（`output/data/data_stats.csv`），不畫圖、不新增 matplotlib，統計圖於寫報告時再做；`data build` 不產生 `build_meta.json`，計數印在終端，真實資料上的數字寫進 `docs/data_report.md`；`qrels_dedup` 放在 `[data]` | A | 避免新增依賴與 CONTRACTS 未列的產物；`[eval]` 歸成員 B，build 用的設定放 A 的區段 |

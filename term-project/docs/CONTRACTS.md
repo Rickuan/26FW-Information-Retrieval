@@ -125,7 +125,7 @@ term-project/
 | Expansion | `output/expansions/{method}__{variant}.jsonl` | 見 §3 | T05-03、T05-05、T05-06（B）→ T05-04、T07-03、T07-05（B）、T03-01（A） |
 | LLM 正式快取 | `output/cache/llm/*.json` | key = hash(model, prompt, params) | T05-01（B，內部） |
 | LLM demo 快取 | `output/cache/llm_demo/*.json` | 同上；**評估流程禁止讀取，一律不進版控** | T05-08（B）→ T03-01（A） |
-| Run | `output/runs/{run_name}.trec` | TREC：`qid Q0 docid rank score tag`，top-1000；排序規則同 §5 `search` | 所有排序／QE／選擇器 → 評估／分析 |
+| Run | `output/runs/{run_name}.trec` | TREC：`qid Q0 docid rank score tag`，每個 query 最多 1000 筆（只輸出分數 > 0 的文件，可能少於 1000 筆或沒有任何列）；排序規則同 §5 | 所有排序／QE／選擇器 → 評估／分析 |
 | Run meta | `output/runs/{run_name}.meta.json` | config 快照、git hash、seed、時間、輸入檔 hash、`analyzer_ver` | T00-04（A） |
 | 指標 | `output/eval/metrics.csv` | `run_name,metric,value` | T06-04（B） |
 | 逐 query 指標 | `output/eval/per_query.csv` | `run_name,qid,metric,value` | T06-02（B）→ T07（B）、T03-02（A）、T04（A） |
@@ -159,19 +159,14 @@ term-project/
 
 ## 5. 加權 query 介面
 
-實作：成員 A；使用：成員 B 與 Web demo。介面文件 `docs/API.md` 與 fixture 上可執行的 stub 引擎由 T00-03 最先交付；真引擎完成後，stub 與真引擎必須通過同一組契約測試。
+實作：成員 A；使用：成員 B 與 Web demo。**介面清單、簽名、回傳型別、屬性名稱與錯誤處理只寫在 [docs/API.md](API.md)**，本節只規定原則。介面文件與 fixture 上可執行的 stub 引擎由 T00-03 最先交付。
 
-| 介面 | 簽名 | 語意 |
-|---|---|---|
-| `analyze` | `analyze(text: str) -> list[str]` | **全系統唯一文字處理**：索引、Rocchio、RM3、LLM 擴展詞、UI 高亮都只能呼叫它。設定的 hash 即 `analyzer_ver`；設定變更 → 索引與所有擴展檔皆須重建 |
-| `search` | `search(query: dict[str, float], model: str, k: int = 1000) -> list[tuple[str, float]]` | `score(d) = Σ_t w_t · term_score(t, d)`，`term_score` 見 §6；回傳依分數降冪、**同分 docid 升冪** |
-| `search_text` | `search_text(text: str, model: str, k: int = 1000)` | `analyze(text)` → 計算 tf → 轉為 dict → 呼叫 `search` |
-| `doc_vector` | `doc_vector(docid: str, field: str = "contents") -> dict[str, int]` | 文件（或指定欄位）的 term → tf |
-| `collection_stats` | `collection_stats(field: str = "contents") -> CollectionStats` | N、df、cf、總詞數、平均長度、collection LM（`cf / 總詞數`） |
-| `explain` | `explain(query: dict[str, float], docid: str, model: str) -> Explanation` | 每個詞、每個欄位的分數拆解；**各項加總必須等於 `search` 給出的分數** |
-
-- query 權重的尺度不影響排序，因此 `search_text` 用原始 tf、composer 用正規化權重皆可。
-- 成員 B 的 Rocchio、RM3 只能透過上表存取索引。
+1. **只能透過 API 存取索引**：成員 B 的 Rocchio、RM3、composer、評估與分析，以及 Web demo，只透過 [API.md](API.md) 的介面存取索引與 collection 統計，不得直接讀索引檔或自行掃描 corpus。
+2. **`analyze` 是全系統唯一文字處理**：索引、Rocchio、RM3、LLM 擴展詞、UI 高亮都只能呼叫它。設定的 hash 即 `analyzer_ver`；設定變更 → 索引與所有擴展檔皆須重建。
+3. **線性計分**：`score(d) = Σ_t w_t · term_score(t, d)`，`term_score` 見 §6；query 權重為非負數，尺度不影響排序（原始 tf 或正規化權重皆可）。
+4. **排序規則**：依分數降冪，**同分時 docid 以字串升冪**；只回傳分數 > 0 的文件，最多 k 筆（同分的精度定義見 API.md）。run 檔沿用同一規則（§2）。
+5. **可解釋**：分數拆解的各項加總必須等於檢索給出的分數。
+6. **同一組契約測試**：stub 與真引擎必須通過同一組介面契約測試；介面變更依本檔開頭的變更規則，先改 API.md 與契約測試，再改程式。
 
 ## 6. 排序模型定義
 
@@ -244,8 +239,8 @@ term-project/
 |---|---|---|
 | 主指標 | nDCG@10 | |
 | 副指標 | Recall@100、MAP、judged@10 | MAP 截斷深度見 D-24 |
-| 分級映射 | Exact=2、Partial=1、Irrelevant=0（預設） | ⚠️ 待 B 確認（D-23）；nDCG 對 gain 的線性縮放不敏感，非線性映射則會改變結果 |
-| 二元指標門檻 | grade ≥ 1 視為相關（預設） | ⚠️ 待 B 確認（D-23）；備選：只算 Exact，需於報告說明 |
+| 分級映射 | Exact=2、Partial=1、Irrelevant=0（預設） | 預設值，可在 config 修改（D-23）；nDCG 對 gain 的線性縮放不敏感，非線性映射則會改變結果 |
+| 二元指標門檻 | grade ≥ 1 視為相關（預設） | 預設值，可在 config 修改（D-23）；備選：只算 Exact，需於報告說明 |
 | 未標註文件 | 視為不相關（標準做法） | 見 §9-4 |
 | 資料切分 | 480 個 query 全部當 test，**不調參** | 主表只用 §6 的固定值；任何參數掃描一律稱「敏感度分析」 |
 | 5-fold CV（加分） | 只回答「若允許調參，欄位權重還能進步多少」 | 每個 query 的分數都來自沒看過它的 fold 所選出的參數；另表呈現，不取代主表 |
