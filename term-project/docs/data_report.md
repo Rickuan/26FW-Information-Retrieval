@@ -115,7 +115,54 @@
 | query 中有錯字 | T07-02（B） | 屬於分析時的觀察，不修正 |
 | `query_id` 有缺號 | T01-03 | qid 直接使用原始 `query_id`，不要重新編號 |
 
-## 待決事項（不在本 task 決定）
+## 待決事項的處理（T01-03、T01-04；2026-12-15）
+
+兩項都以 config 預設值處理（D-23；預設值，可在 config 修改），不需改程式：
+
+1. **重複與互相矛盾的標註**：`[data] qrels_dedup = "max"`，同一 (qid, docid) 取最高 grade（另可選 `last`、`majority`）。結果見下節。
+2. **query 366 沒有相關文件**：qrels 照實輸出（一列 grade 0）；T01-04 驗證器只警告、不失敗。
+
+## 7. 處理結果（T01-02～T01-04；2026-12-15）
+
+> 重跑：`uv run python src/main.py data build`、`data validate`、`data stats`（在 `term-project/` 下）。規則見 [plans/T01-data.md](../plans/T01-data.md) 與 DECISIONS 2026-12-15 的 D-09、D-23。設定為 `config.toml` 預設值。
+
+**輸出**（`output/processed/wands/`）：
+
+| 檔案 | 列數 | 大小 |
+|---|---|---|
+| `queries.tsv` | 480 個 query（不含 header） | 19,928 bytes |
+| `corpus.jsonl` | 42,994 篇文件 | 146,304,796 bytes |
+| `qrels.tsv` | 231,873 筆 | 3,125,309 bytes |
+
+**qrels**：去重前 233,448 筆，去重後 231,873 筆（1,467 組重複，其中 14 組標註互相矛盾，依 `max` 取最高 grade；例：(0, 31306) Irrelevant/Partial → 1、(12, 34349) Exact/Partial/Partial → 2、(313, 602) Partial/Irrelevant/Irrelevant → 1）。去重後 grade 分布：2 = 25,479、1 = 145,675、0 = 60,719。
+
+**features 篩選**（D-09）：
+
+| 類別 | pair 數 | 處理 |
+|---|---|---|
+| 全部 | 2,434,192 | — |
+| value 為 `no` | 753,914 | 丟掉（其中 32,701 個 attribute 為空，例 ` : no`） |
+| 空 attribute、value 為 `yes` | 8,961 | 丟掉 |
+| **丟掉合計** | **762,875**（31.3%） | |
+| value 為 `yes` | 363,512 | 只留 attribute |
+| 其他 attribute + value | 1,294,611 | 原文保留 |
+| 空 attribute、其他 value | 8,073 | 原文保留（例 `: red`） |
+| attribute 非空、空 value | 4,355 | 原文保留（例 `caltb116compliant :`） |
+| attribute 與 value 皆空（` : `） | 756 | 原文保留為 `:`，`analyze()` 不產生任何詞 |
+| 沒有 `:` | 10 | 原文保留 |
+
+篩選後沒有任何文件的 features 變成空字串。T01-01 以 regex ` : (yes|no)$` 數出 1,126,450 個 yes/no pair，比本表的 yes/no（1,126,387）多 63 個：差在多個冒號的 pair（例 `a : b : no`），依規則 value 是第一個 `:` 之後的全部（`b : no`），因此不算 no、原文保留。
+
+**CSV 引號**：原始檔有以 `"..."` 包住、內含 `""` 的欄位（214 篇文件的 `category hierarchy`，例 `Bar (28""-33"")`；3 個 query：208、285、391）。讀取沿用官方 notebook 的 CSV 引號處理，輸出為還原後的原文（例 query 391 → `writing desk 48"`）。`queries.tsv` 不再加引號，讀取時直接以 tab 切分，不要再做 CSV 引號處理。
+
+**驗證器**（`data validate`）：0 FAIL、1 WARN。
+
+- WARN：`qrels: 每個 query 至少一個 grade ≥ 1 的文件：qid 366（drudge report）`
+- 評估用擴展檔的 qid 檢查略過（`output/expansions/` 尚不存在）。
+
+**統計**（`data stats` → `output/data/data_stats.csv`，欄位 `statistic,value,count`；長度以 `analyze()` 計算，目前為 stub analyzer）：query 長度、每個 query 的相關文件數（grade ≥ 1）、五個欄位與 contents 的長度分布。圖表在撰寫報告時以這份 CSV 製作。
+
+## 待決事項（T01-01 當時記錄；處理方式見上方「待決事項的處理」）
 
 1. **重複與互相矛盾的標註**：T01-03 的 qrels「僅機械式轉檔」，但 TREC qrels 的同一 (qid, docid) 只能有一個 grade。需要決定去重規則，例如取最高 grade、取 label `id` 最大的那筆，或多數決。這屬於評估協議，與 D-23 一起由成員 B 確認。
 2. **query 366 沒有相關文件**：T01-04 的驗證器要求每個 query 至少一個相關文件，在 WANDS 上會失敗。需要決定保留（所有系統的 nDCG 都是 0，不影響比較，但會拉低平均）還是排除（評估用 479 個 query，報告需說明）。這屬於評估協議，由成員 B 決定，並同步修改 T01-04 的驗證規則。

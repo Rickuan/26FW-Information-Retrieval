@@ -81,10 +81,16 @@
 
 ## Checklist（每項 1～多個 commit）
 
-- [ ] config 新鍵 + `SCHEMA` + config 測試
-- [ ] T01-03 queries writer + 測試
-- [ ] fixture 修改（corpus.jsonl、README、`testing.test.py`、API.md 範例、假 run）
-- [ ] T01-02 corpus builder + features 規則 + 測試
-- [ ] T01-03 qrels writer + 去重 + 測試
-- [ ] T01-04 validator + stats（CSV）+ 測試
-- [ ] WANDS 實跑；數字寫進 `docs/data_report.md`，DATA.md「已知的資料問題」更新處理方式
+- [x] config 新鍵 + `SCHEMA` + config 測試
+- [x] T01-03 queries writer + 測試
+- [x] fixture 修改（corpus.jsonl、README、`testing.test.py`、API.md 範例、假 run）
+- [x] T01-02 corpus builder + features 規則 + 測試
+- [x] T01-03 qrels writer + 去重 + 測試
+- [x] T01-04 validator + stats（CSV）+ 測試
+- [x] WANDS 實跑；數字寫進 `docs/data_report.md`，DATA.md「已知的資料問題」更新處理方式
+
+## 實作紀錄（與計畫的差異）
+
+- **CSV 引號**：WANDS 有以 `"..."` 包住的欄位（214 個 category、3 個 query），計畫只寫「沿用 `read_csv(sep="\t")`」。實作保留 pandas 預設的引號處理（與官方 notebook 一致），不改用 `QUOTE_NONE`，否則引號會殘留在 corpus 中；以單元測試（query 391）涵蓋，結果記於 data_report §7。不需彌補。
+- **fixture 假 run 的 meta**：重新產生時 `created_at` 固定為 2026-12-15（原為 2026-12-11），config 快照含新的 `[data]` 鍵；分數改變、名次不變。
+

@@ -22,7 +22,12 @@ WANDS 需要手動下載至 `dataset/raw/`，步驟、來源 commit 與授權見
 
 ```sh
 uv run python src/main.py data inspect   # schema 探查；結果見 docs/data_report.md
+uv run python src/main.py data build     # → output/processed/wands/ 的 queries.tsv、corpus.jsonl、qrels.tsv（--only 只產出其中一個）
+uv run python src/main.py data validate  # 驗證處理後資料；有 FAIL 時 exit code 1
+uv run python src/main.py data stats     # 統計 CSV → output/data/data_stats.csv
 ```
+
+features 篩選與 qrels 去重規則見 `config.toml` 的 `[data]`（D-09、D-23）。
 
 ## 子命令
 

@@ -54,10 +54,11 @@
 | `query.csv` | query_id、query、query_class | `query_class` 存在，6 個缺值；`query_id` 為 0～487，有缺號 |
 | `label.csv` | id、query_id、product_id、label | 無缺值 |
 
-## 已知的資料問題（待決，見 [data_report.md](data_report.md#待決事項不在本-task-決定)）
+## 已知的資料問題與處理方式（D-23；結果見 [data_report.md §7](data_report.md#7-處理結果t01-02t01-042026-12-15)）
 
-- 1,467 組 (query, product) 重複標註，其中 14 組標註互相矛盾 → qrels 去重規則待定（評估協議，成員 B）。
-- query 366（`drudge report`）沒有任何 Exact 或 Partial → 保留或排除待定（評估協議，成員 B）；影響 T01-04 驗證器的「每 query ≥1 相關」規則。
+- 1,467 組 (query, product) 重複標註，其中 14 組標註互相矛盾 → qrels 依 `[data] qrels_dedup`（預設 `max`，取最高 grade）去重；預設值，可在 config 修改。
+- query 366（`drudge report`）沒有任何 Exact 或 Partial → qrels 照實輸出；T01-04 驗證器只警告、不失敗。
+- 部分欄位以 CSV 引號包住（214 個 category、3 個 query），讀取時須做 CSV 引號處理（`pandas.read_csv` 預設即是）；處理後的檔案為還原後的原文。
 
 ## 仍需驗證
 
