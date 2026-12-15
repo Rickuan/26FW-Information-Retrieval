@@ -5,7 +5,7 @@
 | 路徑 | 內容 | 給誰用 |
 |---|---|---|
 | `raw/product.csv`、`raw/query.csv`、`raw/label.csv` | 原始格式，與 `dataset/raw/` 完全相同：tab 分隔、UTF-8、欄名一致（含 `category hierarchy` 中間的空格） | T01-02、T01-03 的 loader 測試 |
-| `processed/corpus.jsonl`、`processed/queries.tsv`、`processed/qrels.tsv` | 處理後格式，符合 CONTRACTS §2；內容由 `raw/` 機械式轉出 | 引擎、QE、評估的測試 |
+| `processed/corpus.jsonl`、`processed/queries.tsv`、`processed/qrels.tsv` | 處理後格式，符合 CONTRACTS §2；由 `raw/` 依 D-09 規則轉出（`data build` 的端對端測試逐位元組比對） | 引擎、QE、評估的測試 |
 | `expansions/{rocchio,rm3,llm}__fixture.jsonl` | 假 expansion，符合 CONTRACTS §3 | QE composer、demo、分析 |
 | `llm/mock_responses.json` | Mock LLM client 的固定回應（query → 原始輸出） | T05-01、T05-03、demo |
 | `runs/fixture__bm25__none__base.*`、`runs/fixture__bm25__rocchio__lam05.*` | 假 run 檔與 meta，由 stub 引擎產生 | 評估、分析、實驗登錄表 |
@@ -14,6 +14,8 @@
 ## 10 篇文件
 
 name、description、features 都是已斷詞的小寫文字（標點前後有空白）；class、category 保留大小寫，與 WANDS 相同（`docs/data_report.md` §4）。
+
+`processed/corpus.jsonl` 的 features 依 D-09 篩選（DECISIONS 2026-12-15）：值為 `no` 的 pair 整個丟掉、值為 `yes` 的 pair 只留 attribute、其他 pair 保留原文，以 `|` 接回；其餘四個欄位與 `raw/` 完全相同。例：doc 3 `reclining : no` 被丟掉、`removablecushions : yes` → `removablecushions`；doc 30 的 ` : no`、`batteriesincluded : no` 被丟掉，`timedisplay : analog : numerical` 保留原文。全部 27 個 pair 中丟掉 4 個、5 個只留 attribute。
 
 | id | name | 涵蓋的特殊情況 |
 |---|---|---|
@@ -35,7 +37,7 @@ name、description、features 都是已斷詞的小寫文字（標點前後有�
 - (0, 12)：Partial、Partial（一致）
 - (3, 56)：Exact、Partial（**互相矛盾**）
 
-`processed/qrels.tsv` 對 (3, 56) 暫定取最高 grade（2）。**去重規則待成員 B 確認**（`docs/data_report.md` 待決事項 1）；規則改變時這一列要跟著修改。grade 依 `config.toml` 的 `[eval] grade_map`（Exact 2、Partial 1、Irrelevant 0）。
+`processed/qrels.tsv` 對 (3, 56) 取最高 grade（2），即 `[data] qrels_dedup` 的預設值 `max`（D-23；預設值，可在 config 修改）。`last` 會得到 1、`majority` 平手取最高得到 2，由 `data.test.py` 檢查；預設值改變時這一列要跟著修改。grade 依 `config.toml` 的 `[eval] grade_map`（Exact 2、Partial 1、Irrelevant 0）。
 
 ## 假 expansion 與假 run
 

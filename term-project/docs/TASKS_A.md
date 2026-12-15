@@ -13,7 +13,7 @@
 | T01-01 | WANDS 取得（手動下載）與 schema 探查 | T00-01 | 原始檔手動下載至 `dataset/raw/`（作法見 [DATA.md](DATA.md)）；來源 URL、commit hash、授權、引用格式填入 [DATA.md](DATA.md)；探查程式可重跑；`docs/data_report.md` 記錄分隔符號、編碼、欄位、列數、缺值、features 分隔字元、label 分布，並與 DATA.md 預期 schema 逐項比對；有差異 → 停下回報 |
 | T01-02 | Corpus builder（分欄位 + 串接欄位） | T01-01 | 產出符合 CONTRACTS §2 Corpus 契約；契約測試在 fixture 上通過 |
 | T01-03 | Queries 與 qrels writer | T01-01、T06-01（B） | queries.tsv 保留 query_class（若存在）；qrels **僅機械式轉檔**，label→grade 映射讀自 `config.toml` 的 `[eval]` 區段；fixture 測試替換映射後輸出隨之改變；兩者契約測試通過 |
-| T01-04 | 資料驗證器與統計圖 | T01-02、T01-03 | 驗證 id 唯一、qrels docid ∈ corpus、每 query ≥1 相關、空文字、評估用 expansion 檔 qid 非 null；fixture 正反例測試通過；在 WANDS 上通過；統計圖（query 長度、相關文件數／query、各欄位長度）存入 `output/eval/figures/`，可在 fixture 上產出 |
+| T01-04 | 資料驗證器與統計 | T01-02、T01-03 | 驗證 id 唯一、qrels docid ∈ corpus、每 query ≥1 相關（不符時只警告）、空文字、評估用 expansion 檔 qid 非 null；fixture 正反例測試通過；在 WANDS 上通過；`data stats` 輸出統計 CSV（query 長度、相關文件數／query、各欄位長度），可在 fixture 上產出；圖表在撰寫報告時製作 |
 | T02-01 | **`analyze()`**（設定由 config；stemming 可開關；輸出 `analyzer_ver`） | T00-01 | 單元測試；相同設定 hash 相同、不同設定 hash 不同；細節依 D-10 |
 | T02-02 | 索引建構：分欄位 inverted index + 串接索引 + forward index + `doc_vector()` + `collection_stats()` + 序列化 | T02-01、T01-02 | fixture 上 df/tf、`doc_vector`、`collection_stats` 與 stub 一致；序列化 round-trip 測試通過；記錄 `analyzer_ver`；通過 T00-03 契約測試中的對應項目 |
 | T02-03 | **BM25 baseline（串接欄位）+ `search()` + top-1000 run 輸出** | T00-04、T02-02、T01-03 | fixture 上分數與 stub 一致（誤差 ≤ 1e-6）；結果決定性；idf 公式與統計來源記入 D-13；在 WANDS 上產出 `wands__bm25__none__base`；真實資料上的 Pyserini 比對見 T02-06 |
