@@ -40,6 +40,7 @@
 | D-31 | T01 的輸出範圍 | `data stats` 只輸出 CSV，不畫圖、不加 matplotlib；不產生 `build_meta.json`，真實資料的數字寫進 `docs/data_report.md` | ✅ | T01-04 |
 | D-32 | T02 新增依賴與分組 | numpy → core；pyserini → verify（只在本機安裝）；ranx → dev（CI 會安裝） | ✅ | T02-02、T02-06、T02-07 |
 | D-33 | API.md 新增 `open_engine("index")` | 只新增 kind，簽名不變；`corpus_path` 為 None 時載入磁碟索引，有給時在記憶體中建索引 | ✅ | T02-03 |
+| D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
 
 ## 決策紀錄
 
@@ -80,3 +81,4 @@
 | 2026-12-15 | D-10 | （已知限制）`A/V` 這類以 `/` 分開的縮寫不特別處理：`a` 是 nltk 停用詞，`A/V Component Shelving` → `v compon shelv`；不改規則版號 | 影響範圍只有少數 category 層名；為此新增特例規則不划算 |
 | 2026-12-15 | D-15 | （T02-06 結果，`analyzer_ver` a2-e6fa669f1b33）WANDS 480 個 query **四項皆達到門檻**：top-10 重疊率 0.955（min 0.70）、top-100 重疊率 0.980（min 0.92）、Kendall τ-b 0.943（min 0.78）、nDCG@10 我方 0.7092 vs Pyserini 0.7086（Δ +0.0005）；fixture 四項皆為 1。**差異來源**：Lucene 以 1 byte 有損編碼文件長度（SmallFloat，長度 ≥ 24 時只保留 4 個有效位元，WANDS 87.9% 的文件長度被改變），把正式引擎的長度換成 Lucene 編碼後的值重算，top-10／top-100 重疊率與 τ 皆為 1.000，差異完全由此解釋；Lucene BM25 省略常數 (k1+1)（只改尺度）。同分比例（top-100）我方 0.119、Lucene 0.395（量化後長度相同的文件變成同分）。**比對方式的補充**：Pyserini API 回傳的分數會四捨五入到 4 位並以 1e-6 錯開同分（Anserini ScoreTiesAdjusterReranker），因此比對改用同一 Pyserini 索引上 Lucene 10.5 `BM25Similarity` 的原始分數（× (k1+1)），兩邊再以 `api.sort_key` 重新排序；Pyserini API 的名次與 Lucene 原始分數的名次在 100% 的 query 相同 | 結果寫在 `output/eval/verify/pyserini_compare.csv`；Pyserini 2.5.0、JDK 21 |
 | 2026-12-15 | D-14 | Pyserini 2.5.0 安裝成功（verify 分組，含 torch 等，`.venv` 約 6.3 GB），JDK 21.0.13；不需要 Anserini jar 備案。`JAVA_HOME` 未設定時由 PATH 上的 java 推得 | 本機 `env --verify` 全部 PASS |
+| 2026-12-15 | D-34 | （T02-07，`analyzer_ver` a2-e6fa669f1b33，`verify sanity`）`wands__bm25__none__base` **通過，0 個 FAIL**：run 格式正確、`analyzer_ver` 為目前版本；480 個 query 中 1 個沒有結果（383 `minnestrista`，詞不在 corpus 中）、55 個不足 1000 筆。指標（ranx；nDCG@10 分級 Exact=2／Partial=1，Recall@100、MAP 以 grade ≥ 1 為相關，judged@10 除以 10；480 個 query 平均，query 366 以 0 計入）：我方 nDCG@10 0.7092、Recall@100 0.3797、MAP 0.5740、judged@10 0.8098；Pyserini 0.7086、0.3792、0.5734、0.8088。評估流程自我檢查：oracle run 在 479 個有相關文件的 query 上 nDCG@10 皆為 1；隨機 run（seed 42）nDCG@10 0.0062、MAP 0.0004。與 Pyserini 的逐 query nDCG@10 相差 > 0.1 只有 query 424（`wayfair comforters`，+0.104）：唯一的相關文件 12352 我方第 1、Pyserini 第 2，因為 Lucene 把文件 39288 的長度由 240 編碼為 232、分數略升而超前，屬 D-15 記錄的長度編碼差異。D-15 四項皆達到。**提醒成員 B**：baseline 的 judged@10 只有 0.81，top-10 約 19% 未標註（CONTRACTS §9-4），QE 撈到的新文件被當成不相關的情況會更多 | 結果寫在 `output/eval/verify/sanity.csv`；Recall@100 偏低是因為 WANDS 每個 query 的相關文件很多（oracle 的 Recall@100 也只有 0.59），不是錯誤 |

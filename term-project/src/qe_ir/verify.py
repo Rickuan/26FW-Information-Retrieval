@@ -15,6 +15,15 @@ T02-06（plans/T02-ranking.md §4、D-15）：
   也不算不一致）、nDCG@10（ranx）；另記錄同分比例。門檻取自 config `[verify]`；**未達只標示，不當成失敗**。
 - 診斷：把正式引擎的文件長度換成 Lucene 1 byte 有損編碼（SmallFloat.intToByte4）後重算，確認差異來源。
 
+T02-07（plans/T02-ranking.md §5）：`verify sanity` 檢查 baseline run（輸出 `sanity.csv`）：
+- run 格式、`analyzer_ver` 是否為目前版本、覆蓋率（沒有結果、不足 depth 筆的 query）；
+- 指標：nDCG@10（分級）、Recall@100、MAP（依 `[eval] binary_threshold` 二元化）以 ranx 計算，
+  judged@10 自行計算（top-10 中有標註的比例，除以 10）；與 Pyserini run 並列；
+- 評估流程自我檢查：oracle run（依 qrels grade 排序）的 nDCG@10 在有相關文件的 query 上必須為 1；
+  隨機 run（seed 取自 `[output] seed`）為下限，我方必須高於它；
+- 列出與 Pyserini 的 nDCG@10 相差 > `[verify] ndcg10_query_diff` 的 query 供人工檢查；
+- FAIL（exit 1）：格式錯誤、analyzer_ver 不符、oracle ≠ 1、我方不高於隨機。D-15 未達只標示（同 T02-06）。
+
 Pyserini 只在 verify 分組（本機）安裝；需要時以 `uv run --group verify python src/main.py verify pyserini` 執行。
 本模組在沒有 Pyserini／Java 時仍可匯入，純 Python 的比對函式不依賴它們。
 """
@@ -385,20 +394,176 @@ def run_pyserini(cfg: Any, name: str, rebuild: bool = False) -> dict[str, float]
     return rows
 
 
+# ---------- T02-07 健全性檢查 ----------
+
+PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
+
+
+def judged_at_k(results: Mapping[str, Ranked], qrels: Mapping[str, Mapping[str, int]], k: int = 10) -> dict[str, float]:
+    """逐 query：top-k 中出現在 qrels（任何 grade，含 0）的文件數 / k；沒有結果為 0。"""
+    return {q: sum(1 for d, _ in resort(results.get(q, []), k) if d in judged) / k for q, judged in qrels.items()}
+
+
+def oracle_run(qrels: Mapping[str, Mapping[str, int]]) -> dict[str, Ranked]:
+    """依 grade 排序的理想 run（只含 grade > 0 的文件；分數 = grade）。"""
+    return {q: [(d, float(g)) for d, g in sorted(v.items(), key=lambda x: (-x[1], x[0])) if g > 0]
+            for q, v in qrels.items()}
+
+
+def random_run(docids: Sequence[str], qids: Sequence[str], depth: int, seed: int) -> dict[str, Ranked]:
+    """每個 query 從全部文件隨機取 depth 篇（固定 seed），分數遞減。"""
+    rng = np.random.default_rng(seed)
+    docids = list(docids)
+    out = {}
+    for q in qids:
+        pick = rng.choice(len(docids), size=min(depth, len(docids)), replace=False)
+        out[q] = [(docids[i], float(depth - r)) for r, i in enumerate(pick.tolist())]
+    return out
+
+
+def effectiveness(results: Mapping[str, Ranked], qrels: Mapping[str, Mapping[str, int]],
+                  threshold: int) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
+    """(平均, 逐 query)：nDCG@10（分級）、Recall@100、MAP（grade ≥ threshold 為相關）、judged@10。
+
+    平均是對 qrels 中的全部 query（沒有結果或沒有相關文件的 query 以 0 計入）。
+    """
+    from ranx import Qrels, Run, evaluate
+
+    graded = Qrels({q: dict(v) for q, v in qrels.items()})
+    binary = Qrels({q: {d: int(g >= threshold) for d, g in v.items()} for q, v in qrels.items()})
+
+    nonempty = {q: {d: s for d, s in results.get(q, [])} for q in qrels if results.get(q)}
+    per: dict[str, dict[str, float]] = {}
+    for metric, qr in (("ndcg@10", graded), ("recall@100", binary), ("map", binary)):
+        per[metric] = {q: 0.0 for q in qrels}  # 沒有結果的 query 為 0（ranx 不接受全空的 run）
+        if nonempty:
+            run = Run(nonempty)
+            evaluate(qr, run, metric, make_comparable=True)
+            per[metric].update({q: float(v) for q, v in run.scores[metric].items()})
+    per["judged@10"] = judged_at_k(results, qrels, 10)
+    means = {m: float(np.mean([v.get(q, 0.0) for q in qrels])) for m, v in per.items()}
+    return means, per
+
+
+def read_run_any(path: Path) -> dict[str, Ranked]:
+    from qe_ir import runs
+
+    return runs.read_run(path)
+
+
+def sanity(cfg: Any, name: str) -> tuple[list[tuple[str, str, str, Any]], list[tuple[str, str, str]]]:
+    """回傳 (csv 列 [(run, metric, value)], 檢查結果 [(status, check, detail)])。"""
+    from qe_ir import runs
+    from qe_ir.data import read_queries
+
+    depth, seed = cfg.get("output", "depth"), cfg.get("output", "seed")
+    threshold = cfg.get("eval", "binary_threshold")
+    checks: list[tuple[str, str, str]] = []
+    if name == "fixture":
+        fx = cfg.path("paths", "fixtures_dir") / "processed"
+        engine = api.open_engine("index", corpus_path=fx / "corpus.jsonl", cfg=cfg)
+        queries = read_queries(fx / "queries.tsv")
+        ours = {q["qid"]: engine.search_text(q["query"], "bm25", k=depth) for q in queries}
+        checks.append((PASS, "run", "fixture：以正式引擎即時產生"))
+        docids = engine.docids()
+    else:
+        fx = cfg.path("data", "processed_dir")
+        queries = read_queries(fx / "queries.tsv")
+        run_file = runs.run_path(cfg.path("paths", "runs_dir"), f"{name}__bm25__none__base")
+        errors = runs.validate_run(run_file, depth=depth)
+        checks.append((FAIL if errors else PASS, "run 格式", f"{run_file.name}：{len(errors)} 個錯誤"))
+        meta = runs.read_meta(run_file)
+        same_ver = meta["analyzer_ver"] == api.analyzer_ver()
+        checks.append((PASS if same_ver else FAIL, "analyzer_ver",
+                       f"run {meta['analyzer_ver']}，目前 {api.analyzer_ver()}"))
+        ours = runs.read_run(run_file)
+        docids = json.loads((Path(meta["extra"]["index"]["dir"]) / "docids.json").read_text(encoding="utf-8"))
+    qrels = read_qrels(fx / "qrels.tsv")
+    qids = [q["qid"] for q in queries]
+
+    empty = [q for q in qids if not ours.get(q)]
+    short = [q for q in qids if 0 < len(ours.get(q, [])) < depth]
+    checks.append((WARN if empty else PASS, "沒有結果的 query", " ".join(empty) or "無"))
+    rows: list[tuple[str, str, Any]] = [("ours", "queries", len(qids)), ("ours", "queries_no_results", len(empty)),
+                                        ("ours", f"queries_lt_{depth}", len(short))]
+
+    systems = {"ours": ours, "oracle": oracle_run(qrels), "random": random_run(docids, qids, depth, seed)}
+    pys_file = cfg.path("verify", "dir") / f"{name}__bm25__none__pyserini.trec"
+    if pys_file.is_file():
+        systems["pyserini"] = read_run_any(pys_file)
+    else:
+        checks.append((SKIP, "Pyserini run", f"{pys_file} 不存在（先執行 verify pyserini）"))
+    per_query = {}
+    for sys_name, res in systems.items():
+        means, per_query[sys_name] = effectiveness(res, qrels, threshold)
+        rows += [(sys_name, m, v) for m, v in means.items()]
+
+    has_rel = [q for q, v in qrels.items() if any(g >= 1 for g in v.values())]
+    oracle_min = min((per_query["oracle"]["ndcg@10"][q] for q in has_rel), default=float("nan"))
+    checks.append((PASS if oracle_min > 1 - 1e-9 else FAIL, "oracle nDCG@10 = 1",
+                   f"有相關文件的 {len(has_rel)} 個 query，最小值 {oracle_min:.6f}"))
+    o, r = dict((m, v) for s, m, v in rows if s == "ours"), dict((m, v) for s, m, v in rows if s == "random")
+    beats = o["ndcg@10"] > r["ndcg@10"] and o["map"] > r["map"]
+    checks.append((PASS if beats else FAIL, "高於隨機 run",
+                   f"nDCG@10 {o['ndcg@10']:.4f} vs {r['ndcg@10']:.4f}；MAP {o['map']:.4f} vs {r['map']:.4f}"))
+    if "pyserini" in systems:
+        limit = cfg.get("verify", "ndcg10_query_diff")
+        diffs = {q: per_query["ours"]["ndcg@10"].get(q, 0) - per_query["pyserini"]["ndcg@10"].get(q, 0) for q in qids}
+        big = sorted((q for q, d in diffs.items() if abs(d) > limit), key=lambda q: -abs(diffs[q]))
+        checks.append((WARN if big else PASS, f"與 Pyserini 的 nDCG@10 相差 > {limit}",
+                       " ".join(f"{q}({diffs[q]:+.3f})" for q in big) or "無"))
+        rows.append(("check", "queries_ndcg10_diff_gt_limit", len(big)))
+        d15 = _d15_flags(cfg, name)
+        if d15:
+            ok = all(d15.values())
+            checks.append((PASS if ok else WARN, "D-15（pyserini_compare.csv）",
+                           "四項皆達到" if ok else "未達：" + "、".join(k for k, v in d15.items() if not v)
+                           + "（停下調查並回報，不自動判定失敗）"))
+    rows.append(("check", "fail_count", sum(1 for c in checks if c[0] == FAIL)))
+    return [(name, s, m, v) for s, m, v in rows], checks
+
+
+def _d15_flags(cfg: Any, name: str) -> dict[str, bool]:
+    path = cfg.path("verify", "dir") / "pyserini_compare.csv"
+    if not path.is_file():
+        return {}
+    with path.open(encoding="utf-8", newline="") as fh:
+        return {r["metric"][5:]: float(r["value"]) == 1.0 for r in csv.DictReader(fh)
+                if r["query_set"] == name and r["metric"].startswith("pass_")}
+
+
+def write_sanity_csv(path: Path, rows: list[tuple[str, str, str, Any]]) -> Path:
+    """`query_set,run,metric,value`；取代同一 query_set 的既有列。"""
+    sets = {r[0] for r in rows}
+    kept = []
+    if path.is_file():
+        with path.open(encoding="utf-8", newline="") as fh:
+            kept = [r for r in csv.DictReader(fh) if r["query_set"] not in sets]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["query_set", "run", "metric", "value"])
+        for r in kept:
+            w.writerow([r["query_set"], r["run"], r["metric"], r["value"]])
+        for qs, run_name, metric, value in rows:
+            w.writerow([qs, run_name, metric, f"{value:.6f}" if isinstance(value, float) else value])
+    return path
+
+
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     sub = parser.add_subparsers(dest="action", required=True)
     p = sub.add_parser("pyserini", help="BM25 與 Pyserini 比對（需 uv run --group verify）")
     p.add_argument("--query-set", choices=("fixture", "wands", "all"), default="all")
     p.add_argument("--rebuild", action="store_true", help="重建 Pyserini 索引")
-    sub.add_parser("sanity", help="baseline 健全性檢查（T02-07）")
+    p = sub.add_parser("sanity", help="baseline 健全性檢查（T02-07）")
+    p.add_argument("--query-set", choices=("fixture", "wands", "all"), default="all")
 
 
 def run(args: argparse.Namespace) -> int:
     from qe_ir.config import load_config
 
     if args.action == "sanity":
-        print("verify sanity 尚未實作（T02-07）", file=sys.stderr)
-        return 2
+        return _run_sanity(load_config(), args)
     if not pyserini_available():
         print("需要 Pyserini 與 Java：uv sync --group verify，並以 uv run --group verify 執行", file=sys.stderr)
         return 2
@@ -420,3 +585,26 @@ def run(args: argparse.Namespace) -> int:
               + ("" if all(flags.values()) else "（未達：停下調查並回報，不自動判定失敗）"))
     print(f"已寫出 {cfg.path('verify', 'dir') / 'pyserini_compare.csv'}")
     return 0
+
+
+def _run_sanity(cfg: Any, args: argparse.Namespace) -> int:
+    names = ("fixture", "wands") if args.query_set == "all" else (args.query_set,)
+    n_fail = 0
+    for name in names:
+        rows, checks = sanity(cfg, name)
+        write_sanity_csv(cfg.path("verify", "dir") / "sanity.csv", rows)
+        print(f"== {name} ==")
+        table: dict[str, dict[str, Any]] = {}
+        for _, run_name, metric, value in rows:
+            table.setdefault(run_name, {})[metric] = value
+        for run_name in ("ours", "pyserini", "oracle", "random"):
+            if run_name in table and "ndcg@10" in table[run_name]:
+                m = table[run_name]
+                print(f"  {run_name:8} nDCG@10 {m['ndcg@10']:.4f}  Recall@100 {m['recall@100']:.4f}  "
+                      f"MAP {m['map']:.4f}  judged@10 {m['judged@10']:.4f}")
+        for status, check, detail in checks:
+            print(f"  [{status}] {check}：{detail}")
+        n_fail += sum(1 for c in checks if c[0] == FAIL)
+    print(f"已寫出 {cfg.path('verify', 'dir') / 'sanity.csv'}；{n_fail} 個 FAIL")
+    return 1 if n_fail else 0
+

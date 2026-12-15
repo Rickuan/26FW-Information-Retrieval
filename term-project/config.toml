@@ -51,6 +51,7 @@ kendall_tau_min = 0.80
 ndcg10_delta_max = 0.01
 dir = "output/eval/verify"
 threads = 8                             # Pyserini 建索引與 batch_search 的執行緒數
+ndcg10_query_diff = 0.1                 # T02-07：逐 query nDCG@10 與 Pyserini 相差超過此值時列出供人工檢查
 
 [env]                                   # `env` 子命令：低於門檻時 WARN（只是提醒，不擋流程）
 ram_warn_gb = 8.0

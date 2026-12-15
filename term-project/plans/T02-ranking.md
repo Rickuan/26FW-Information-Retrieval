@@ -84,6 +84,7 @@ WANDS 的 name／description／features 已是 PTB 式斷詞（小寫、`` `` �
 - **內容**（`verify sanity`，輸出 `output/eval/verify/sanity.csv`）：run 格式與覆蓋率（沒有結果的 query、不足 1000 筆的 query）；以 ranx 計算 nDCG@10、Recall@100、MAP，judged@10 自行計算；和 Pyserini run 的相同指標並列；評估流程自我檢查：oracle run（依 qrels grade 排序）的 nDCG@10 必須為 1（query 366 除外）、隨機 run 為下限；列出與 Pyserini 的 nDCG@10 相差 > 0.1 的 query 供人工檢查。
 - **異常即停**：oracle ≠ 1、我方指標低於隨機 run、或違反 D-15 → 停下查資料處理與評估，不進 QE。
 - **DoD 驗證**：腳本在 fixture 上跑通（Pyserini 部分無 Java 時 skip）；WANDS 結論寫入 DECISIONS。
+- **結果**：0 個 FAIL；nDCG@10 0.7092（Pyserini 0.7086）、oracle 皆為 1、隨機 0.0062；逐 query 相差 > 0.1 只有 query 424（長度編碼）。結論記為 D-34。逐 query 列表門檻放在 config `[verify] ndcg10_query_diff`。
 
 ## 6. T02-04 VSM、BM25F-a、BM25F-b
 

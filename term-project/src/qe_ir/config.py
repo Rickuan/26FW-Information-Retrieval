@@ -45,6 +45,7 @@ SCHEMA: dict[tuple[str, str], tuple[type, ...]] = {
     ("verify", "ndcg10_delta_max"): (int, float),
     ("verify", "dir"): (str,),
     ("verify", "threads"): (int,),
+    ("verify", "ndcg10_query_diff"): (int, float),
     ("env", "ram_warn_gb"): (int, float),
     ("env", "disk_warn_gb"): (int, float),
     ("paths", "fixtures_dir"): (str,),

@@ -203,10 +203,10 @@ term-project/
 | 提供方 → 使用方 | 交付物 | 使用方在拿到之前的替代品 |
 |---|---|---|
 | A → B | 介面文件 + stub 引擎（T00-03） | 無；此項為 A 的**第一個交付物** |
-| A → B | `analyze()`（T02-01） | stub 引擎內的簡易 analyze；正式版交付後依 `analyzer_ver` 重跑後處理 |
-| A → B | `doc_vector`／`collection_stats`（T02-02） | stub 引擎（fixture 上以暴力法實作） |
-| A → B | corpus／queries／qrels（T01-02～T01-04） | fixture |
-| A → B | 真索引上的 BM25 baseline run（T02-03） | fixture 上的假 run |
+| A → B | `analyze()`（T02-01） | ✅ 已可使用：正式版 `api.analyze`（`analyzer_ver` 改變時重跑後處理）；建置步驟見 [README 快速開始](../README.md#快速開始) |
+| A → B | `doc_vector`／`collection_stats`（T02-02） | ✅ 已可使用：真索引 `api.open_engine("index")`；建置步驟見 [README 快速開始](../README.md#快速開始)（fixture 測試仍可用 stub 引擎） |
+| A → B | corpus／queries／qrels（T01-02～T01-04） | ✅ 已可使用：`data build` 產生於 `output/processed/wands/`；步驟見 [README 快速開始](../README.md#快速開始)（測試仍用 fixture） |
+| A → B | 真索引上的 BM25 baseline run（T02-03） | ✅ 已可使用：`output/runs/wands__bm25__none__base.trec`；產生步驟見 [README 快速開始](../README.md#快速開始) |
 | A → B | 實驗網格執行器（T04-03）→ B 的敏感度分析 | 以 config 逐一執行 runner |
 | B → A | 等級映射與二元門檻（T06-01） | `config.toml` 的 `[eval]` 區段預設值（§10） |
 | B → A | 評估工具（T06-02） | A 直接用 ranx 或 pytrec_eval |
@@ -219,7 +219,7 @@ term-project/
 
 | 接合點 | 內容 | 條件 | 負責 |
 |---|---|---|---|
-| J1 | QE 改跑真索引 | T02-02、T02-03、T02-07（A）通過；T05-05、T05-06、T05-07（B）在 stub 上通過 | B（A 協助） |
+| J1（A 側完成） | QE 改跑真索引 | T02-02、T02-03、T02-07（A）通過；T05-05、T05-06、T05-07（B）在 stub 上通過 | B（A 協助） |
 | J2 | UI 接上真的 QE | J1 完成；T03-01（A）、T05-08（B）通過 | A（B 協助） |
 | J3 | 結果合成總表 | J1 完成；T06-04（B）、T04-01（A）產出 | 共同（T08-03） |
 

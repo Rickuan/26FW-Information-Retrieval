@@ -143,10 +143,67 @@ class CollectionTest(unittest.TestCase):
             self.assertEqual(dict(Counter(d["contents"].split())), engine.doc_vector(d["id"]))
 
 
+class SanityTest(unittest.TestCase):
+    """T02-07：健全性檢查的元件與 fixture 端對端（Pyserini run 不存在時該項 SKIP）。"""
+
+    QRELS = {"q1": {"a": 2, "b": 1, "c": 0}, "q2": {"x": 0}}
+
+    def test_judged_at_k(self) -> None:
+        res = {"q1": [("a", 3.0), ("z", 2.0), ("c", 1.0)], "q2": []}
+        self.assertEqual(vf.judged_at_k(res, self.QRELS, 10), {"q1": 0.2, "q2": 0.0})
+        self.assertEqual(vf.judged_at_k(res, self.QRELS, 2), {"q1": 0.5, "q2": 0.0})
+
+    def test_oracle_and_random_runs(self) -> None:
+        self.assertEqual(vf.oracle_run(self.QRELS), {"q1": [("a", 2.0), ("b", 1.0)], "q2": []})
+        r1 = vf.random_run([str(i) for i in range(50)], ["q1", "q2"], 10, seed=42)
+        self.assertEqual(r1, vf.random_run([str(i) for i in range(50)], ["q1", "q2"], 10, seed=42))
+        self.assertEqual([len(v) for v in r1.values()], [10, 10])
+        self.assertEqual(len({d for d, _ in r1["q1"]}), 10)
+
+    def test_effectiveness(self) -> None:
+        means, per = vf.effectiveness(vf.oracle_run(self.QRELS), self.QRELS, threshold=1)
+        self.assertEqual(per["ndcg@10"], {"q1": 1.0, "q2": 0.0})
+        self.assertEqual(means["ndcg@10"], 0.5)  # 沒有相關文件的 q2 以 0 計入
+        _, per2 = vf.effectiveness({"q1": [("b", 2.0), ("a", 1.0)]}, self.QRELS, threshold=2)
+        self.assertEqual(per2["recall@100"]["q1"], 1.0)  # 門檻 2：只有 a 相關
+        self.assertEqual(per2["map"]["q1"], 0.5)
+
+    def _cfg(self, tmp: str):
+        from qe_ir.config import Config
+
+        data = json.loads(json.dumps(test_config().data))
+        data["verify"]["dir"] = str(Path(tmp) / "verify")
+        return Config(data, test_config().root)
+
+    def test_fixture_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self._cfg(tmp)
+            rows, checks = vf.sanity(cfg, "fixture")
+            status = {c[1]: c[0] for c in checks}
+            self.assertEqual(status["oracle nDCG@10 = 1"], vf.PASS)
+            self.assertEqual(status["高於隨機 run"], vf.PASS)
+            self.assertEqual(status["Pyserini run"], vf.SKIP)  # 暫存目錄沒有 Pyserini run
+            self.assertNotIn(vf.FAIL, status.values())
+            metrics = {(r, m): v for _, r, m, v in rows}
+            self.assertEqual(metrics[("ours", "ndcg@10")], 1.0)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(vf._run_sanity(cfg, argparse.Namespace(query_set="fixture")), 0)
+            self.assertIn("0 個 FAIL", out.getvalue())
+            with (Path(tmp) / "verify" / "sanity.csv").open(encoding="utf-8", newline="") as fh:
+                self.assertTrue(all(r["query_set"] == "fixture" for r in csv.DictReader(fh)))
+
+    def test_broken_evaluation_is_fail(self) -> None:
+        # oracle 拿不到 1（例：評估流程讀錯 qrels）→ FAIL，exit code 1
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(vf, "oracle_run", side_effect=lambda qrels: {q: [] for q in qrels}):
+            cfg = self._cfg(tmp)
+            _, checks = vf.sanity(cfg, "fixture")
+            self.assertEqual({c[1]: c[0] for c in checks}["oracle nDCG@10 = 1"], vf.FAIL)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(vf._run_sanity(cfg, argparse.Namespace(query_set="fixture")), 1)
+
+
 class CommandTest(unittest.TestCase):
-    def test_sanity_not_yet(self) -> None:
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(vf.run(argparse.Namespace(action="sanity")), 2)
 
     def test_pyserini_missing(self) -> None:
         with mock.patch.object(vf, "pyserini_available", return_value=False), \
