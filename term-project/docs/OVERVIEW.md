@@ -1,6 +1,6 @@
 # 專案全貌
 
-> 本專案以**已繳交的 proposal** 為準。規格細節見 [CONTRACTS.md](CONTRACTS.md)，決策見 [DECISIONS.md](DECISIONS.md)。
+> 本專案以**已繳交的 proposal** 為準。規格細節見 [CONTRACTS.md](specs/CONTRACTS.md)，決策見 [DECISIONS.md](specs/DECISIONS.md)。
 
 ## 一句話定義
 
@@ -35,13 +35,13 @@
 | QE | RM3 | 在團隊引擎上以 Python 實作的 relevance model PRF |
 | QE | LLM-QE | LLM 生成擴展詞，輸出快取，prompt 不含 test query |
 
-公式與固定參數見 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)。
+公式與固定參數見 [CONTRACTS §6](specs/CONTRACTS.md#6-排序模型定義)。
 
 ## 分工總則
 
-- **成員 A**：資料解析、索引與 BM25F 排序、網頁介面（task 見 [TASKS_A](TASKS_A.md)）
-- **成員 B**：查詢擴展（PRF、LLM）、評估資料集建立、分析（task 見 [TASKS_B](TASKS_B.md)）
-- **共同**：報告、簡報、重現流程（`reproduce` 子命令）、結果總表（task 見 [TASKS_SHARED](TASKS_SHARED.md)）
+- **成員 A**：資料解析、索引與 BM25F 排序、網頁介面（task 見 [TASKS_A](specs/TASKS_A.md)）
+- **成員 B**：查詢擴展（PRF、LLM）、評估資料集建立、分析（task 見 [TASKS_B](specs/TASKS_B.md)）
+- **共同**：報告、簡報、重現流程（`reproduce` 子命令）、結果總表（task 見 [TASKS_SHARED](specs/TASKS_SHARED.md)）
 
 ## 技術棧
 
@@ -53,7 +53,7 @@
 | LLM | 依 D-17 |
 | Web demo | 依 D-29 |
 | 設定 | `config.toml` + 不進版控的 `config.local.toml`（比照 HW3） |
-| 套件管理與測試 | uv（`term-project/` 有自己的 `pyproject.toml`、`uv.lock`）；unittest，見 [CONTRACTS §1.2](CONTRACTS.md#12-測試規則) |
+| 套件管理與測試 | uv（`term-project/` 有自己的 `pyproject.toml`、`uv.lock`）；unittest，見 [CONTRACTS §1.2](specs/CONTRACTS.md#12-測試規則) |
 
 ## 設計原則
 
@@ -66,7 +66,7 @@
 7. **先評估後實驗**：評估工具先在 fixture 與 baseline 上驗證。
 8. **每個 task 可用 fixture 獨立驗證**。
 
-各原則的具體規定見 [CONTRACTS](CONTRACTS.md)（§2 資料契約、§5 引擎介面、§9 技術注意事項、§10 評估協議）。
+各原則的具體規定見 [CONTRACTS](specs/CONTRACTS.md)（§2 資料契約、§5 引擎介面、§9 技術注意事項、§10 評估協議）。
 
 ## 範圍
 
@@ -116,7 +116,7 @@ proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；R
 ## 階段流程
 
 1. **介面先行**：成員 A 最先交付介面文件與 fixture 上可執行的 stub 引擎（T00-03）。
-2. **各自開發**：A 開發資料、引擎與 demo；B 在 fixture 與 stub 上開發 QE、評估與分析。替代品見 [CONTRACTS §8](CONTRACTS.md#8-ab-交接表與接合點)。
+2. **各自開發**：A 開發資料、引擎與 demo；B 在 fixture 與 stub 上開發 QE、評估與分析。替代品見 [CONTRACTS §8](specs/CONTRACTS.md#8-ab-交接表與接合點)。
 3. **接合**：J1 QE 改跑真索引 → J2 UI 接上真的 QE → J3 結果合成總表。
 4. **報告**：凍結實驗，完成報告、簡報與重現流程；之後依上方順序挑選加分項。
 
