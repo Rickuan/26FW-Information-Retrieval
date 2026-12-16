@@ -1,6 +1,6 @@
 """`data` 子命令：WANDS 原始資料的探查、轉檔、驗證與統計（T01-01～T01-04）。
 
-原始資料手動下載至 `dataset/raw/`（見 docs/DATA.md）；路徑取自 `config.toml` 的
+原始資料手動下載至 `dataset/raw/`（見 docs/specs/DATA.md）；路徑取自 `config.toml` 的
 `[data] raw_dir` 與 `[data] license_file`。讀法比照官方 `read_dataset.ipynb`：
 `pandas.read_csv(path, sep="\\t")`（WANDS 有以 `"..."` 包住、內含 `""` 的欄位，需要 CSV 引號處理）。
 
@@ -354,7 +354,7 @@ def inspect_raw(raw_dir: Path, license_path: Path, n_samples: int = 3) -> dict[s
 
 
 def render_report(findings: dict[str, Any]) -> str:
-    """把 inspect_raw 的結果轉成 Markdown（供人閱讀；docs/data_report.md 引用其數字）。"""
+    """把 inspect_raw 的結果轉成 Markdown（供人閱讀；docs/reports/data_report.md 引用其數字）。"""
     import json
 
     out = ["# WANDS schema 探查輸出（自動產生）", ""]
@@ -797,7 +797,7 @@ def _run_inspect(cfg, args: argparse.Namespace) -> int:
     license_path = cfg.path("data", "license_file")
     for name in EXPECTED_COLUMNS:
         if not (raw_dir / name).is_file():
-            print(f"找不到 {raw_dir / name}；請依 docs/DATA.md 手動下載 WANDS")
+            print(f"找不到 {raw_dir / name}；請依 docs/specs/DATA.md 手動下載 WANDS")
             return 1
     findings = inspect_raw(raw_dir, license_path)
     out = args.out or cfg.path("paths", "output_dir") / "data" / "schema_inspect.md"
@@ -812,7 +812,7 @@ def _run_build(cfg, args: argparse.Namespace) -> int:
     out_dir = args.out_dir or cfg.path("data", "processed_dir")
     for name in ("query.csv", "product.csv", "label.csv"):
         if not (raw_dir / name).is_file():
-            print(f"找不到 {raw_dir / name}；請依 docs/DATA.md 手動下載 WANDS")
+            print(f"找不到 {raw_dir / name}；請依 docs/specs/DATA.md 手動下載 WANDS")
             return 1
     summary = build(cfg, raw_dir, out_dir, args.only)
     if "queries" in summary:
