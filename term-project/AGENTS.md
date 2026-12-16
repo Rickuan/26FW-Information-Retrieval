@@ -6,8 +6,8 @@
 
 1. **先詢問使用者是成員 A 還是成員 B**，之後只執行該成員 TASKS 檔中的 task；共同 task 需先與另一位成員協調。
 2. 依序閱讀：
-   - 成員 A：[OVERVIEW](docs/OVERVIEW.md) → [CONTRACTS](docs/CONTRACTS.md) → [TASKS_A](docs/TASKS_A.md) → [DECISIONS](docs/DECISIONS.md)；需要時讀 [TASKS_SHARED](docs/TASKS_SHARED.md)、[DATA](docs/DATA.md)
-   - 成員 B：[OVERVIEW](docs/OVERVIEW.md) → [CONTRACTS](docs/CONTRACTS.md) → [TASKS_B](docs/TASKS_B.md) → [DECISIONS](docs/DECISIONS.md)；需要時讀 [TASKS_SHARED](docs/TASKS_SHARED.md)
+   - 成員 A：[OVERVIEW](docs/OVERVIEW.md) → [CONTRACTS](docs/specs/CONTRACTS.md) → [TASKS_A](docs/specs/TASKS_A.md) → [DECISIONS](docs/specs/DECISIONS.md)；需要時讀 [TASKS_SHARED](docs/specs/TASKS_SHARED.md)、[DATA](docs/specs/DATA.md)
+   - 成員 B：[OVERVIEW](docs/OVERVIEW.md) → [CONTRACTS](docs/specs/CONTRACTS.md) → [TASKS_B](docs/specs/TASKS_B.md) → [DECISIONS](docs/specs/DECISIONS.md)；需要時讀 [TASKS_SHARED](docs/specs/TASKS_SHARED.md)
    - **不需要也不應該讀另一位成員的 TASKS 檔**；跨成員的依賴與替代品見 CONTRACTS §8。
 3. 確認即將開工的 task 所需決策（DECISIONS 中 ⏳ 項）。待定項目由誰決定，依「阻塞的 task」欄中該 task 所在的 TASKS 檔判斷（TASKS_A → 成員 A，TASKS_B → 成員 B，TASKS_SHARED → 共同；阻塞的 task 分屬多個 TASKS 檔時，算共同；DECISIONS 內文明寫由誰決定的，以內文為準，例如 D-22 為共同）；屬於所代表成員的，附預設建議詢問；屬於另一位成員的，不自行決定，記為待辦並通知；共同的，需先與另一位成員協調。
 
@@ -17,8 +17,8 @@
 - planning file 以 epic 為單位，一個 epic 一份，放在 `plans/`，例如 `plans/T01-data.md`、`plans/T02-ranking.md`；同一 epic 內的各個 task 寫在同一份檔案的不同章節。
 - T00（初期建置）不寫 planning file。
 - 一個 task 一個 PR；描述含DoD 勾選、是否變更契約；由另一位成員 review。
-- 決策一律記入 [DECISIONS](docs/DECISIONS.md) 的決策紀錄（日期、ID、決策、理由）。
-- 契約變更依 [CONTRACTS](docs/CONTRACTS.md) 開頭的規則處理。
+- 決策一律記入 [DECISIONS](docs/specs/DECISIONS.md) 的決策紀錄（日期、ID、決策、理由）。
+- 契約變更依 [CONTRACTS](docs/specs/CONTRACTS.md) 開頭的規則處理。
 - API key 只放環境變數或未追蹤檔案，不入版控。
 
 ## 全域 DoD（每個 task 皆需符合）
@@ -26,7 +26,7 @@
 - [ ] 測試通過（至少 fixture 上的契約測試），測試規則見 CONTRACTS §1.2
 - [ ] 參數與路徑皆來自 config，無 hardcode
 - [ ] 產出符合 CONTRACTS；文字處理只呼叫 `analyze()`
-- [ ] 新產生的 run 有 meta 檔；結果可進 `docs/experiments.md`
+- [ ] 新產生的 run 有 meta 檔；結果可進 `docs/reports/experiments.md`
 - [ ] 程式碼有簡短 docstring；必要時更新 README
 - [ ] 沒有未說明的新增依賴
 
