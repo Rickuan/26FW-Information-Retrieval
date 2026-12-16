@@ -1,6 +1,6 @@
 # 共同 Task
 
-> 由成員 A、成員 B 共同完成。依賴寫成 `T04-01（A）`、`T06-04（B）`。所有 task 另須符合 [AGENTS.md](../AGENTS.md) 的全域 DoD。
+> 由成員 A、成員 B 共同完成。依賴寫成 `T04-01（A）`、`T06-04（B）`。所有 task 另須符合 [AGENTS.md](../../AGENTS.md) 的全域 DoD。
 
 ## 必做
 
@@ -19,7 +19,7 @@
 
 | 章節 | 內容 | 資料來源 task |
 |---|---|---|
-| 1 緒論 | 動機、RQ | [OVERVIEW](OVERVIEW.md) |
+| 1 緒論 | 動機、RQ | [OVERVIEW](../OVERVIEW.md) |
 | 2 相關工作 | Rocchio、RM3、LLM QE（query2doc／HyDE 類）、BM25F | 文獻閱讀 |
 | 3 方法 | `analyze()`、索引、VSM／BM25／BM25F-a／BM25F-b、Rocchio、RM3、LLM QE、composer | T02-01～T02-05（A）、T05-01～T05-07（B） |
 | 4 實驗設定 | 資料集、評估協議、固定參數、Pyserini 驗證 | T01-01～T01-04（A）、T02-06（A）、[CONTRACTS §6、§10](CONTRACTS.md) |
@@ -28,4 +28,4 @@
 | 7 加分實驗 | condensed-list、命中率、選擇性擴展、欄位／stemming 消融、效率、5-fold CV、敏感度 | T06-05、T07-05～T07-07、T05-09～T05-15（B）；T04-03～T04-08（A） |
 | 8 Demo | 介面與展示案例 | T03-01～T03-06（A） |
 | 9 限制與威脅 | LLM 洩漏、未標註、無獨立 test、Pyserini 差異 | T08-01 |
-| 10 結論與未來工作 | 含 OVERVIEW 非目標中列出的未來工作 | [OVERVIEW](OVERVIEW.md) |
+| 10 結論與未來工作 | 含 OVERVIEW 非目標中列出的未來工作 | [OVERVIEW](../OVERVIEW.md) |
