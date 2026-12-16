@@ -13,7 +13,7 @@
 
 ## 10 篇文件
 
-name、description、features 都是已斷詞的小寫文字（標點前後有空白）；class、category 保留大小寫，與 WANDS 相同（`docs/data_report.md` §4）。
+name、description、features 都是已斷詞的小寫文字（標點前後有空白）；class、category 保留大小寫，與 WANDS 相同（`docs/reports/data_report.md` §4）。
 
 `processed/corpus.jsonl` 的 features 依 D-09 篩選（DECISIONS 2026-12-15）：值為 `no` 的 pair 整個丟掉、值為 `yes` 的 pair 只留 attribute、其他 pair 保留原文，以 `|` 接回；其餘四個欄位與 `raw/` 完全相同。例：doc 3 `reclining : no` 被丟掉、`removablecushions : yes` → `removablecushions`；doc 30 的 ` : no`、`batteriesincluded : no` 被丟掉，`timedisplay : analog : numerical` 保留原文。全部 27 個 pair 中丟掉 4 個、5 個只留 attribute。
 

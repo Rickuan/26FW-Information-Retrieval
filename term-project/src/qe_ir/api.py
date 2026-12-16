@@ -1,6 +1,6 @@
 """CONTRACTS §5 加權 query 介面的唯一入口（T00-03；正式引擎於 T02-05 接上）。
 
-使用方式（詳見 docs/API.md）：
+使用方式（詳見 docs/specs/API.md）：
 
     from qe_ir import api
     terms = api.analyze("Red Sofa")               # ['red', 'sofa']

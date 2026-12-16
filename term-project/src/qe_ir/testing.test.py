@@ -1,6 +1,6 @@
 """fixture 的契約測試（T00-02）：原始格式、處理後格式、假 expansion 與 Mock LLM 回應。
 
-也檢查 fixture 確實涵蓋 docs/data_report.md 發現的特殊情況，避免日後修改 fixture 時不小心刪掉。
+也檢查 fixture 確實涵蓋 docs/reports/data_report.md 發現的特殊情況，避免日後修改 fixture 時不小心刪掉。
 """
 
 from __future__ import annotations

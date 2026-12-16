@@ -1,8 +1,8 @@
 # term-project：WANDS 商品搜尋上的 Query Expansion
 
-在 WANDS 上以自寫 BM25 為 baseline，比較 Rocchio、RM3、LLM-QE，並比較 TF-IDF VSM 與兩種 BM25F。專案全貌見 [docs/OVERVIEW.md](docs/OVERVIEW.md)，規格見 [docs/CONTRACTS.md](docs/CONTRACTS.md)，開發規則見 [AGENTS.md](AGENTS.md)。
+在 WANDS 上以自寫 BM25 為 baseline，比較 Rocchio、RM3、LLM-QE，並比較 TF-IDF VSM 與兩種 BM25F。專案全貌見 [docs/OVERVIEW.md](docs/OVERVIEW.md)，規格見 [docs/specs/CONTRACTS.md](docs/specs/CONTRACTS.md)，開發規則見 [AGENTS.md](AGENTS.md)。
 
-> 狀態：資料處理（T01）與排序引擎 T02-01～T02-07 已完成；正式引擎支援四個 model（vsm、bm25、bm25f_a、bm25f_b）與 `explain`。各子命令的實作進度見 `uv run python src/main.py --help` 與 [docs/TASKS_A.md](docs/TASKS_A.md)、[docs/TASKS_B.md](docs/TASKS_B.md)。
+> 狀態：資料處理（T01）與排序引擎 T02-01～T02-07 已完成；正式引擎支援四個 model（vsm、bm25、bm25f_a、bm25f_b）與 `explain`。各子命令的實作進度見 `uv run python src/main.py --help` 與 [docs/specs/TASKS_A.md](docs/specs/TASKS_A.md)、[docs/specs/TASKS_B.md](docs/specs/TASKS_B.md)。
 
 ## 快速開始
 
@@ -22,7 +22,7 @@ nltk 英文停用詞在第一次斷詞時自動下載；離線環境請先在有
 
 ### 2. 下載 WANDS（commit `3b74dcf`）
 
-來源與授權見 [docs/DATA.md](docs/DATA.md)。三個 CSV 放到 `dataset/raw/`，`LICENSE` 放到 `dataset/`（整個 `dataset/` 不進版控）：
+來源與授權見 [docs/specs/DATA.md](docs/specs/DATA.md)。三個 CSV 放到 `dataset/raw/`，`LICENSE` 放到 `dataset/`（整個 `dataset/` 不進版控）：
 
 ```sh
 mkdir -p dataset/raw
@@ -73,7 +73,7 @@ engine = api.open_engine("index")        # 載入 output/indexes/wands/<analyzer
 engine.search_text("wall clock", "bm25", k=10)
 ```
 
-介面說明見 [docs/API.md](docs/API.md)。
+介面說明見 [docs/specs/API.md](docs/specs/API.md)。
 
 ### 6. 跑測試
 
@@ -94,7 +94,7 @@ uv run --group verify python src/main.py verify pyserini        # → output/eva
 uv run python src/main.py verify sanity                         # → output/eval/verify/sanity.csv
 ```
 
-`verify pyserini` 與 BM25 比對並標示是否達到 D-15 門檻（未達只標示，不當成失敗）；`verify sanity` 檢查 baseline run（第 5 步）的格式與指標，需要先有第 5 步的 run，Pyserini 部分沒有時顯示 SKIP。結果與差異來源記在 [docs/DECISIONS.md](docs/DECISIONS.md) 的 D-15、D-34。
+`verify pyserini` 與 BM25 比對並標示是否達到 D-15 門檻（未達只標示，不當成失敗）；`verify sanity` 檢查 baseline run（第 5 步）的格式與指標，需要先有第 5 步的 run，Pyserini 部分沒有時顯示 SKIP。結果與差異來源記在 [docs/specs/DECISIONS.md](docs/specs/DECISIONS.md) 的 D-15、D-34。
 
 ## 環境
 
@@ -110,10 +110,10 @@ uv run python src/main.py env            # 環境檢查（--verify 另檢查 Jav
 
 ## 資料
 
-WANDS 需要手動下載至 `dataset/raw/`，步驟、來源 commit 與授權見 [docs/DATA.md](docs/DATA.md)。下載後執行：
+WANDS 需要手動下載至 `dataset/raw/`，步驟、來源 commit 與授權見 [docs/specs/DATA.md](docs/specs/DATA.md)。下載後執行：
 
 ```sh
-uv run python src/main.py data inspect   # schema 探查；結果見 docs/data_report.md
+uv run python src/main.py data inspect   # schema 探查；結果見 docs/reports/data_report.md
 uv run python src/main.py data build     # → output/processed/wands/ 的 queries.tsv、corpus.jsonl、qrels.tsv（--only 只產出其中一個）
 uv run python src/main.py data validate  # 驗證處理後資料；有 FAIL 時 exit code 1
 uv run python src/main.py data stats     # 統計 CSV → output/data/data_stats.csv

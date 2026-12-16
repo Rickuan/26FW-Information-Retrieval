@@ -1,13 +1,13 @@
 # 決策
 
 > 公式與參數的完整定義只寫在 [CONTRACTS](CONTRACTS.md)；本檔只記錄值、理由與狀態。
-> 狀態：✅ 已定案；⏳ 待定（附預設建議）。待定項目由誰決定，見 [AGENTS.md](../AGENTS.md) 開工前第 3 步。
+> 狀態：✅ 已定案；⏳ 待定（附預設建議）。待定項目由誰決定，見 [AGENTS.md](../../AGENTS.md) 開工前第 3 步。
 
 ## 決策表
 
 | ID | 問題 | 決策或預設建議 | 狀態 | 阻塞的 task |
 |---|---|---|---|---|
-| D-01 | 專案範圍 | 必做全部完成；加分依 [OVERVIEW](OVERVIEW.md) 的優先順序挑選 | ✅ | 全部 |
+| D-01 | 專案範圍 | 必做全部完成；加分依 [OVERVIEW](../OVERVIEW.md) 的優先順序挑選 | ✅ | 全部 |
 | D-02 | 分工與 review 流程 | 依三個 TASKS 檔與 [CONTRACTS §8](CONTRACTS.md#8-ab-交接表與接合點)；`src/` 每個檔案唯一負責人（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)）；PR 由另一位成員 review | ✅ | 全部 |
 | D-03 | 測試框架、位置、命名與匯入方式 | 見 [CONTRACTS §1.2](CONTRACTS.md#12-測試規則) | ✅ | 全部 |
 | D-04 | 目錄結構、設定檔、入口與輸出目錄 | 以 HW3 為範本：程式只放 `src/`（入口 `src/main.py` + 平放的 `src/qe_ir/`）；無 Makefile、`scripts/`、`notebooks/`、`tests/`；`config.toml`（含實驗網格 `[[experiments]]`）+ 不進版控的 `config.local.toml`（範例檔 `config.local.toml.example`）；fixture 放 `fixtures/`；原始資料放 `dataset/raw/`（手動下載），衍生產物放 `output/`（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)） | ✅ | T00-01 |
@@ -16,7 +16,7 @@
 | D-07 | 報告語言、格式與交付規範 | 依課程規定 | ⏳ | T08-01、T08-04 |
 | D-08 | 資料授權與引用（WANDS） | MIT License；來源 commit、引用格式記錄於 [DATA.md](DATA.md) | ✅ | T01-01 |
 | D-09 | 文件欄位組成 | 分欄位 name、class、category（保留 `/` 分層）、description、features，外加串接欄位 `contents`（依 T01-01 確認欄位存在）；T01 的處理規則見決策紀錄 2026-12-15 | ✅ | T01-02 |
-| D-10 | `analyze()` 細節（tokenizer、stemmer、停用詞、大小寫、`/` 與 `:` 的處理） | 去重音、小寫；數字後的英寸／英尺寫法轉為 `inch`／`foot`；數字與固定清單的單位拆開；連字號、`/`、`\|`、`:` 為分隔；nltk 英文停用詞；Porter（可關）；規則見 [plans/T02-ranking.md](../plans/T02-ranking.md) §1（決策紀錄 2026-12-15） | ✅ | T02-01 |
+| D-10 | `analyze()` 細節（tokenizer、stemmer、停用詞、大小寫、`/` 與 `:` 的處理） | 去重音、小寫；數字後的英寸／英尺寫法轉為 `inch`／`foot`；數字與固定清單的單位拆開；連字號、`/`、`\|`、`:` 為分隔；nltk 英文停用詞；Porter（可關）；規則見 [plans/.done.T02-ranking.md](../../plans/.done.T02-ranking.md) §1（決策紀錄 2026-12-15） | ✅ | T02-01 |
 | D-11 | BM25 的 k1、b | k1=1.2、b=0.75（[CONTRACTS §6](CONTRACTS.md#6-排序模型定義)） | ✅ | T00-02、T02-03、T02-06 |
 | D-12 | 欄位權重 | name 3、class 2、category 2、features 1、description 1（[CONTRACTS §6](CONTRACTS.md#6-排序模型定義)） | ✅ | T00-02、T02-04 |
 | D-13 | BM25F 兩種變體的定義；idf；VSM 權重方案 | 依 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)，b_f = b；BM25 類 idf = ln(1 + (N − df + 0.5)/(df + 0.5))，df 與 N 取自 contents；VSM 為文件端 ltc、query 端乘 idf（見決策紀錄 2026-12-11） | ✅ | T00-03、T02-03、T02-04 |
@@ -37,7 +37,7 @@
 | D-28 | Demo 是否即時呼叫 LLM | 允許，僅限 demo（[CONTRACTS §9](CONTRACTS.md#9-技術注意事項) 第 7 點） | ✅ | T03-01、T05-08 |
 | D-29 | Web demo 框架 | —（若框架需要模板，放 `src/templates/`） | ⏳ | T03-01 |
 | D-30 | CONTRACTS 與 API.md 的分工；run 檔深度 | 介面簽名與屬性名稱只寫在 [API.md](API.md)，CONTRACTS §5 只留原則；run 檔每個 query 最多 1000 筆、只輸出分數 > 0 的文件 | ✅ | — |
-| D-31 | T01 的輸出範圍 | `data stats` 只輸出 CSV，不畫圖、不加 matplotlib；不產生 `build_meta.json`，真實資料的數字寫進 `docs/data_report.md` | ✅ | T01-04 |
+| D-31 | T01 的輸出範圍 | `data stats` 只輸出 CSV，不畫圖、不加 matplotlib；不產生 `build_meta.json`，真實資料的數字寫進 `docs/reports/data_report.md` | ✅ | T01-04 |
 | D-32 | T02 新增依賴與分組 | numpy → core；pyserini → verify（只在本機安裝）；ranx → dev（CI 會安裝） | ✅ | T02-02、T02-06、T02-07 |
 | D-33 | API.md 新增 `open_engine("index")` | 只新增 kind，簽名不變；`corpus_path` 為 None 時載入磁碟索引，有給時在記憶體中建索引 | ✅ | T02-03 |
 | D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
@@ -71,8 +71,8 @@
 | 2026-12-15 | D-30 | 修正 CONTRACTS 兩處：(1) §2 run 檔由「top-1000」改為「每個 query 最多 1000 筆（只輸出分數 > 0 的文件，可能少於 1000 筆或沒有任何列）」；(2) §5 刪除介面簽名表，只保留原則（只能透過 API 存取索引、`analyze` 唯一文字處理、線性計分、排序規則、拆解加總、同一組契約測試），簽名、回傳型別、屬性名稱與錯誤處理改以連結指向 [API.md](API.md)，不再重複；API.md「需要成員 B 確認的事項」第 3 點同步更新 | (1) 與 stub、`runs.write_run` 的既有行為一致（API.md 待確認事項 3）；(2) 同一份規格寫在兩處容易不同步，API.md 是 T00-03 的交付物且有契約測試對應 |
 | 2026-12-15 | D-09 | （補充，T01-02／T01-03）(1) qid、docid 一律當**字串**處理，`query_id` 不連續，不得假設為連續整數；(2) corpus **保留原文**，大小寫、標點等正規化一律交給 `analyze()`（T02-01）；例外是 features 的篩選規則，它屬於「選哪些內容進 corpus」，在 corpus 階段處理；(3) category 以 ` / `（前後有空白）切分層級，層名本身含 `/`（如 `A/V Component Shelving`）不切開；corpus 依 CONTRACTS §2 存原始字串；(4) product_class 多值（`\|` 分隔）保留全部的值；(5) features（config 選項）：值為 `no` 的 pair 整個丟掉、值為 `yes` 的 pair 只保留 attribute 名稱、其他 pair 保留 attribute + 值；`attr:value` 與 `attr : value` 都要正確解析（以第一個 `:` 切 attribute／value，兩邊去空白）；多個冒號時 value 為第一個 `:` 之後的全部；空 attribute 的 yes pair 整個丟掉，空 attribute 或空 value 的其他 pair 原文保留；沒有 `:` 的 pair 原文保留；保留的 pair 一律用原文，以 `\|` 接回；drop／attr-only 的值清單為 `[data]` 的 config 選項；(6) `query_class` 缺值輸出空字串 | (1) 避免 `"100"`／`100` 混用與錯誤的連續編號假設（data_report §2）；(2) 單一文字處理原則（CONTRACTS §5、§9-1）；(5) 46% 的 pair 為 yes/no（data_report §4），`attr : no` 會讓 attribute 名稱成為假命中，`yes` 的資訊在 attribute 名稱本身 |
 | 2026-12-15 | D-23 | 以下皆為**預設值，可在 config 修改**（`[data]`、`[eval]`）：(1) 重複標註去重 `[data] qrels_dedup`，預設 `max`（取最高 grade；另可選 `last`、`majority`）；(2) 沒有相關文件的 query（WANDS query 366）：qrels 照實輸出，T01-04 驗證器只警告、不失敗；(3) 等級映射沿用 `[eval]` 預設 Exact=2、Partial=1、Irrelevant=0 | 讓 T01-03 不被阻塞；改設定只需改 config、重跑 `data build`，不需改程式（data_report 待決事項 1、2） |
-| 2026-12-15 | D-31 | T01-04 的 `data stats` 只輸出 CSV（`output/data/data_stats.csv`），不畫圖、不新增 matplotlib，統計圖於寫報告時再做；`data build` 不產生 `build_meta.json`，計數印在終端，真實資料上的數字寫進 `docs/data_report.md`；`qrels_dedup` 放在 `[data]` | 避免新增依賴與 CONTRACTS 未列的產物；`[eval]` 歸成員 B，build 用的設定放 A 的區段 |
-| 2026-12-15 | D-10 | `analyze()` 規則（T02-01）：(1) NFKD 去重音、彎引號轉 ASCII、轉小寫；(2) 數字後的 `''`、`"`、`inch`、`inches`、`in.`、`in`（後面接數字時除外，如 `3 in 1`）→ `inch`；(3) 數字後的 `'`（不含 `'s`）、`ft`、`ft.`、`feet`、`foot` → `foot`；(4) `NxM` 與「數字 + 固定清單單位」（如 `7qt`）拆開，其他字母數字混合（型號）不拆；(5) 小數與分數為單一 token，連字號、`/`、`\|`、`:`、引號為分隔；(6) nltk 英文停用詞，資料缺少時自動下載、失敗則報錯，不退回空清單；(7) Porter，可由 `[analyze] stemming` 關閉；(8) 規則不跨越換行；`analyzer_ver` 含規則版本號、停用詞清單與 nltk 版本 | WANDS 統計（[plans/T02-ranking.md](../plans/T02-ranking.md) §0）：`''`／`"` 在數字後幾乎都是英寸、`'` 在數字後是英尺；query 寫 `decor`、商品寫 `décor`；query 有 `18x18`、`7qt` 等黏合寫法 |
+| 2026-12-15 | D-31 | T01-04 的 `data stats` 只輸出 CSV（`output/data/data_stats.csv`），不畫圖、不新增 matplotlib，統計圖於寫報告時再做；`data build` 不產生 `build_meta.json`，計數印在終端，真實資料上的數字寫進 `docs/reports/data_report.md`；`qrels_dedup` 放在 `[data]` | 避免新增依賴與 CONTRACTS 未列的產物；`[eval]` 歸成員 B，build 用的設定放 A 的區段 |
+| 2026-12-15 | D-10 | `analyze()` 規則（T02-01）：(1) NFKD 去重音、彎引號轉 ASCII、轉小寫；(2) 數字後的 `''`、`"`、`inch`、`inches`、`in.`、`in`（後面接數字時除外，如 `3 in 1`）→ `inch`；(3) 數字後的 `'`（不含 `'s`）、`ft`、`ft.`、`feet`、`foot` → `foot`；(4) `NxM` 與「數字 + 固定清單單位」（如 `7qt`）拆開，其他字母數字混合（型號）不拆；(5) 小數與分數為單一 token，連字號、`/`、`\|`、`:`、引號為分隔；(6) nltk 英文停用詞，資料缺少時自動下載、失敗則報錯，不退回空清單；(7) Porter，可由 `[analyze] stemming` 關閉；(8) 規則不跨越換行；`analyzer_ver` 含規則版本號、停用詞清單與 nltk 版本 | WANDS 統計（[plans/.done.T02-ranking.md](../../plans/.done.T02-ranking.md) §0）：`''`／`"` 在數字後幾乎都是英寸、`'` 在數字後是英尺；query 寫 `decor`、商品寫 `décor`；query 有 `18x18`、`7qt` 等黏合寫法 |
 | 2026-12-15 | D-15 | 門檻：WANDS 480 query 平均 top-10／top-100 重疊率 ≥ 0.90、Kendall τ（top-100 交集，τ-b）≥ 0.80、\|ΔnDCG@10\| ≤ 0.01。WANDS 同分文件多，兩邊結果先以 `api.sort_key` 重新排序再截取 top-k，τ-b 不把同分的文件對算成不一致。未達門檻時 `verify` 只標示、不當成失敗；依 AGENTS 停下調查並回報，報告寫明差異來源 | 預期差異來自 Lucene 有損的長度編碼、float32 分數與同分排序，不應被誤判為實作錯誤 |
 | 2026-12-15 | D-14 | JDK 21（Pyserini ≥ 0.38／Anserini ≥ 0.36）；由成員 A 在本機安裝；Pyserini 只在本機安裝；安裝困難時改為以 subprocess 直接呼叫 Anserini jar，比對流程不變 | CI 不安裝 verify 分組，相關測試以 `skipUnless` 跳過 |
 | 2026-12-15 | D-32 | numpy 放 core（索引 CSR 與向量化計分；原本已透過 pandas 間接安裝）；pyserini 放 verify（依賴達數 GB，不進 CI）；ranx 放 dev（T02-07、T04-01 替代品、B 的 T06-02 參考值） | 原型實測純 Python 跑 480 個 query 需 64 s，QE 長 query 更慢；numpy 預先計算分數可大幅縮短 |

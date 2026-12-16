@@ -1,6 +1,6 @@
 # WANDS 資料
 
-> 本檔由成員 A 維護（T01-01）。與實際資料不符時，依 [AGENTS.md](../AGENTS.md) 停下回報後再更新。探查細節見 [data_report.md](data_report.md)。
+> 本檔由成員 A 維護（T01-01）。與實際資料不符時，依 [AGENTS.md](../../AGENTS.md) 停下回報後再更新。探查細節見 [data_report.md](../reports/data_report.md)。
 
 ## 來源、授權與引用
 
@@ -13,7 +13,7 @@
 | 授權條款 | MIT License（`Copyright (c) 2021 ecir2022`），見 `dataset/LICENSE`（D-08） |
 | 本機路徑 | `dataset/raw/`（`config.toml` 的 `[data] raw_dir`）；`dataset/LICENSE` 為官方原檔（`data inspect` 讀取）；`dataset/read_dataset.ipynb` 為**選配**的官方範例，程式不需要它；整個 `dataset/` 不進版控 |
 
-**手動下載步驟**：指令見 [README 快速開始第 2 步](../README.md#2-下載-wandscommit-3b74dcf)（三個 CSV 放到 `dataset/raw/`、`LICENSE` 放到 `dataset/`，並以 `git hash-object` 核對）。`read_dataset.ipynb` 為選配，程式不需要它。下載後可執行 `uv run python src/main.py data inspect` 確認列數與欄位。
+**手動下載步驟**：指令見 [README 快速開始第 2 步](../../README.md#2-下載-wandscommit-3b74dcf)（三個 CSV 放到 `dataset/raw/`、`LICENSE` 放到 `dataset/`，並以 `git hash-object` 核對）。`read_dataset.ipynb` 為選配，程式不需要它。下載後可執行 `uv run python src/main.py data inspect` 確認列數與欄位。
 
 | 檔案 | git blob SHA | 位元組 |
 |---|---|---|
@@ -54,7 +54,7 @@
 | `query.csv` | query_id、query、query_class | `query_class` 存在，6 個缺值；`query_id` 為 0～487，有缺號 |
 | `label.csv` | id、query_id、product_id、label | 無缺值 |
 
-## 已知的資料問題與處理方式（D-23；結果見 [data_report.md §7](data_report.md#7-處理結果t01-02t01-042026-12-15)）
+## 已知的資料問題與處理方式（D-23；結果見 [data_report.md §7](../reports/data_report.md#7-處理結果t01-02t01-042026-12-15)）
 
 - 1,467 組 (query, product) 重複標註，其中 14 組標註互相矛盾 → qrels 依 `[data] qrels_dedup`（預設 `max`，取最高 grade）去重；預設值，可在 config 修改。
 - query 366（`drudge report`）沒有任何 Exact 或 Partial → qrels 照實輸出；T01-04 驗證器只警告、不失敗。

@@ -143,10 +143,10 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 | `load_expansions(method)` | 讀 `expansions/{method}__fixture.jsonl`（rocchio、rm3、llm） |
 | `reference_engine()` | fixture 上的 stub 引擎（不讀 `config.local.toml`） |
 | `fixture_vocabulary()` | fixture 索引（contents）的詞彙表 |
-| `regenerate_fixture_expansions(write=False)` | `analyzer_ver` 改變後重產假 expansion（見 [fixtures/README.md](../fixtures/README.md)） |
+| `regenerate_fixture_expansions(write=False)` | `analyzer_ver` 改變後重產假 expansion（見 [fixtures/README.md](../../fixtures/README.md)） |
 | `test_config()` | 測試用設定（只讀 `config.toml`） |
 
-fixture 的內容見 [fixtures/README.md](../fixtures/README.md)。
+fixture 的內容見 [fixtures/README.md](../../fixtures/README.md)。
 
 ## Run 檔（`qe_ir.runs`，T00-04）
 
@@ -173,5 +173,5 @@ runs.read_run(path)          # qid → [(docid, score)]；格式不合格時 rai
 2. **docid 以字串排序**：CONTRACTS 規定 docid 為字串，所以 `"100"` < `"21"`。另外注意 trec_eval 會**忽略 rank 欄**，自行依分數排序，同分時以 docid 字串**降冪**排列；ranx 的同分處理我還沒有確認。同分的文件在評估工具中的名次可能和 run 檔不同。fixture 的 21 與 100 就是這種情況，請在 T06-02 決定是否需要處理。
 3. **只回傳分數 > 0 的文件**：沒有命中任何 query 詞的文件不會出現在結果中，run 檔每個 query 可能少於 1000 筆。CONTRACTS §2、§5 已改為「最多 1000 筆（只輸出分數 > 0 的文件）」（DECISIONS 2026-12-15），請確認評估工具接受不足 1000 筆或沒有任何列的 query。
 4. **query 權重不得為負**：負權重會 raise `ValueError`。CONTRACTS §3 規定 expansion 的負權重先截為 0，因此正常流程不會遇到；若 Rocchio 需要負回饋，請在 expansion 階段處理。
-5. **fixture qrels 的去重規則**：`(3, 56)` 有矛盾的標註（Exact／Partial），fixture 暫定取最高 grade。WANDS 有 14 組這種情況，規則請隨 D-23 決定（`docs/data_report.md` 待決事項 1）。
+5. **fixture qrels 的去重規則**：`(3, 56)` 有矛盾的標註（Exact／Partial），fixture 暫定取最高 grade。WANDS 有 14 組這種情況，規則請隨 D-23 決定（`docs/reports/data_report.md` 待決事項 1）。
 6. **`collection_stats` 的命名**：CONTRACTS 寫「N、df、cf、總詞數、平均長度、collection LM」，對應的名稱為 `num_docs`、`df`、`cf`、`total_terms`、`avg_len`、`lm(term)`。

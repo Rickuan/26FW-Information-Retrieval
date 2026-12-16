@@ -31,7 +31,7 @@ term-project/
 │   ├── qe_ir/                       # 全部模組平放於此；測試檔 [filename].test.py 與模組同目錄
 │   ├── prompts/                     # v1_*.txt（含版本 id）
 │   └── templates/                   # Web demo 模板（僅在 D-29 選定的框架需要時建立）
-└── docs/                            # 本組文件 + API.md data_report.md experiments.md qe_sample_review.md report/
+└── docs/                            # 本組文件 + OVERVIEW.md、specs/（API.md 等）、reports/（data_report.md experiments.md qe_sample_review.md）
 ```
 
 **`src/` 檔案與負責人**（每個檔案只有一位負責人，**兩人不修改同一個檔案**；需要對方檔案的功能時，透過其公開函式或向負責人提 issue）：
@@ -113,7 +113,7 @@ term-project/
 | `analysis` | `analysis.py` | B |
 | `figures` | `plots.py` | B |
 
-子命令內的選項由各模組負責人自行定義，寫入 `docs/API.md` 或模組 docstring。
+子命令內的選項由各模組負責人自行定義，寫入 `docs/specs/API.md` 或模組 docstring。
 
 ## 2. 資料契約
 
@@ -160,7 +160,7 @@ term-project/
 
 ## 5. 加權 query 介面
 
-實作：成員 A；使用：成員 B 與 Web demo。**介面清單、簽名、回傳型別、屬性名稱與錯誤處理只寫在 [docs/API.md](API.md)**，本節只規定原則。介面文件與 fixture 上可執行的 stub 引擎由 T00-03 最先交付。
+實作：成員 A；使用：成員 B 與 Web demo。**介面清單、簽名、回傳型別、屬性名稱與錯誤處理只寫在 [docs/specs/API.md](API.md)**，本節只規定原則。介面文件與 fixture 上可執行的 stub 引擎由 T00-03 最先交付。
 
 1. **只能透過 API 存取索引**：成員 B 的 Rocchio、RM3、composer、評估與分析，以及 Web demo，只透過 [API.md](API.md) 的介面存取索引與 collection 統計，不得直接讀索引檔或自行掃描 corpus。
 2. **`analyze` 是全系統唯一文字處理**：索引、Rocchio、RM3、LLM 擴展詞、UI 高亮都只能呼叫它。設定的 hash 即 `analyzer_ver`；設定變更 → 索引與所有擴展檔皆須重建。
@@ -204,10 +204,10 @@ term-project/
 | 提供方 → 使用方 | 交付物 | 使用方在拿到之前的替代品 |
 |---|---|---|
 | A → B | 介面文件 + stub 引擎（T00-03） | 無；此項為 A 的**第一個交付物** |
-| A → B | `analyze()`（T02-01） | ✅ 已可使用：正式版 `api.analyze`（`analyzer_ver` 改變時重跑後處理）；建置步驟見 [README 快速開始](../README.md#快速開始) |
-| A → B | `doc_vector`／`collection_stats`（T02-02） | ✅ 已可使用：真索引 `api.open_engine("index")`；建置步驟見 [README 快速開始](../README.md#快速開始)（fixture 測試仍可用 stub 引擎） |
-| A → B | corpus／queries／qrels（T01-02～T01-04） | ✅ 已可使用：`data build` 產生於 `output/processed/wands/`；步驟見 [README 快速開始](../README.md#快速開始)（測試仍用 fixture） |
-| A → B | 真索引上的 BM25 baseline run（T02-03） | ✅ 已可使用：`output/runs/wands__bm25__none__base.trec`；產生步驟見 [README 快速開始](../README.md#快速開始) |
+| A → B | `analyze()`（T02-01） | ✅ 已可使用：正式版 `api.analyze`（`analyzer_ver` 改變時重跑後處理）；建置步驟見 [README 快速開始](../../README.md#快速開始) |
+| A → B | `doc_vector`／`collection_stats`（T02-02） | ✅ 已可使用：真索引 `api.open_engine("index")`；建置步驟見 [README 快速開始](../../README.md#快速開始)（fixture 測試仍可用 stub 引擎） |
+| A → B | corpus／queries／qrels（T01-02～T01-04） | ✅ 已可使用：`data build` 產生於 `output/processed/wands/`；步驟見 [README 快速開始](../../README.md#快速開始)（測試仍用 fixture） |
+| A → B | 真索引上的 BM25 baseline run（T02-03） | ✅ 已可使用：`output/runs/wands__bm25__none__base.trec`；產生步驟見 [README 快速開始](../../README.md#快速開始) |
 | A → B | 實驗網格執行器（T04-03）→ B 的敏感度分析 | 以 config 逐一執行 runner |
 | B → A | 等級映射與二元門檻（T06-01） | `config.toml` 的 `[eval]` 區段預設值（§10） |
 | B → A | 評估工具（T06-02） | A 直接用 ranx 或 pytrec_eval |
