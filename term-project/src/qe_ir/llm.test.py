@@ -20,6 +20,7 @@ from qe_ir.llm import (
     build_llm_expansions_from_cache,
     cache_key,
     ensure_not_demo_cache,
+    expand_query_live_for_demo,
     extract_prompt_ver,
     generate_batch,
     load_prompt_template,
@@ -271,6 +272,39 @@ class PostProcessTest(unittest.TestCase):
                 self.assertAlmostEqual(sum(rec["orig"].values()), 1.0, places=5)
                 self.assertAlmostEqual(sum(rec["expansion"].values()), 1.0, places=5)
                 self.assertTrue(all(v >= 0 for v in rec["expansion"].values()))
+
+
+class DemoLiveClientTest(unittest.TestCase):
+    def test_writes_only_to_llm_demo_and_returns_null_qid(self) -> None:
+        mock = MockLLMClient.from_fixture(fixture_path("llm", "mock_responses.json"))
+        tpl = "# prompt_ver: v1\nExpand: {query}"
+        with tempfile.TemporaryDirectory() as tmp:
+            formal_dir = Path(tmp) / "llm"
+            demo_dir = Path(tmp) / "llm_demo"
+            formal_dir.mkdir()
+
+            rec = expand_query_live_for_demo(
+                "red sofa",
+                mock,
+                model="mock",
+                prompt_template=tpl,
+                demo_cache_dir=demo_dir,
+            )
+            self.assertIsNone(rec["qid"])
+            self.assertEqual(rec["method"], "llm")
+            self.assertEqual(len(mock.calls), 1)
+            self.assertEqual(list(formal_dir.glob("*.json")), [])
+            self.assertEqual(len(list(demo_dir.glob("*.json"))), 1)
+
+            # Reject formal dir passed to demo live helper
+            with self.assertRaises(ValueError):
+                expand_query_live_for_demo(
+                    "red sofa",
+                    mock,
+                    model="mock",
+                    prompt_template=tpl,
+                    demo_cache_dir=formal_dir,
+                )
 
 
 if __name__ == "__main__":

@@ -671,3 +671,46 @@ def build_llm_expansions_from_cache(
         )
     write_expansions_jsonl(output_path, records)
     return records
+
+
+# ---------- Demo live LLM interface with isolated cache (T05-08) ----------
+
+def expand_query_live_for_demo(
+    query: str,
+    client: LLMClient,
+    *,
+    model: str,
+    prompt_template: str,
+    prompt_ver: str = "v1",
+    demo_cache_dir: Path | str = "output/cache/llm_demo",
+    params: Mapping[str, Any] | None = None,
+    keywords_weight: float = 0.6,
+    top_n: int | None = None,
+    max_retries: int = 1,
+) -> dict[str, Any]:
+    """Call LLM live for the Web demo, caching ONLY under `llm_demo`.
+
+    Never reads or writes the formal cache (`output/cache/llm/`). Returns a
+    CONTRACTS §3 record with `qid=None` (demo-only).
+    """
+    cache_path = Path(demo_cache_dir)
+    if DEMO_CACHE_MARKER not in cache_path.parts:
+        raise ValueError(
+            f"Demo live client must write to an isolated '{DEMO_CACHE_MARKER}' directory, got: {cache_path}"
+        )
+    demo_cache = DiskCache(cache_path, allow_demo=True)
+    cached_client = CachedLLMClient(client, demo_cache, max_retries=max_retries)
+    params_dict = dict(params or {})
+    prompt = render_prompt(prompt_template, query)
+    # Bypass formal cache; always invoke LLM live and persist only in demo cache
+    resp, _ = cached_client.generate(model, prompt, params_dict, use_cache=False, write_cache=True)
+    return build_expansion_record(
+        None,
+        query,
+        resp.text,
+        model=model,
+        prompt_ver=prompt_ver,
+        keywords_weight=keywords_weight,
+        params={**params_dict, "keywords_weight": keywords_weight},
+        top_n=top_n,
+    )
