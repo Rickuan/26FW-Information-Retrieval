@@ -10,14 +10,14 @@
 
 | Task | 項目 | 狀態 | Commit 規劃 / hash |
 |---|---|---|---|
-| 規劃 | 討論並鎖定 D-17～D-22（寫入 `DECISIONS.md`、`config.toml` `[qe]`/`[llm]`） | ✅ | `c70cfeb`（D-17～D-21 已鎖定；D-22 待與 A 確認加分項） |
+| 規劃 | 討論並鎖定 D-17～D-22（寫入 `DECISIONS.md`、`config.toml` `[qe]`/`[llm]`） | ✅ | `c70cfeb`、`7b6cdf6`、`e8ecdaf`（D-17～D-21 已鎖定；`model=gemini-3.5-flash-lite`、`rate_limit_rpm=12`） |
 | T05-01 | LLM client 抽象（provider-agnostic、重試、速率限制、Mock）+ 正式磁碟快取（`llm.py`） | ✅ | `c025759`、`18c5f6b` |
 | T05-02 | Prompt v1（`src/prompts/v1_*.txt`）+ 批次生成腳本（resume、dry-run、預算上限、失敗清單） | ✅ | `9aa0422` |
 | T05-03 | LLM 擴展後處理（raw → 清理 → `analyze()` → 權重 → 正規化 jsonl） | ✅ | `e1eadcb` |
 | T05-04 | Composer：`compose(orig, expansion, λ) -> dict`（`qe.py`） | ✅ | `fc6ac79` |
-| T05-05 | Rocchio PRF（自寫）：`expand(query)`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `d15e585` |
-| T05-06 | RM3（自寫）：使用 `doc_vector`、`collection_stats`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `9d32168` |
-| T05-07 | LLM-QE runner + `qe` CLI 整合（`qe.py`）+ 20 筆擴展品質人工抽樣（`qe_sample_review.md`） | 🚧 | `e54310f`（程式完成；待 WANDS 真索引 run 與 20 筆抽樣） |
+| T05-05 | Rocchio PRF（自寫）：`expand(query)`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `d15e585`（WANDS 真索引 expansion & run 已產出） |
+| T05-06 | RM3（自寫）：使用 `doc_vector`、`collection_stats`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `9d32168`（WANDS 真索引 expansion & run 已產出） |
+| T05-07 | LLM-QE runner + `qe` CLI 整合（`qe.py`）+ 20 筆擴展品質人工抽樣（`qe_sample_review.md`） | 🚧 | `e54310f`（程式與 `--dry-run` 已驗證；待 480 筆 LLM 生成與 20 筆抽樣） |
 | T05-08 | Demo 用即時 LLM 介面（不讀寫正式快取，僅寫入 `output/cache/llm_demo/`） | ✅ | `6eebe2f` |
 | 加分 | 視第 0 節確認是否納入：`T05-12`（#10）、`T05-09`（#12）、`T05-10`（#16）、`T05-11`（#17）、`T05-13`（#20）、`T05-14`（#21）、`T05-15`（#22） | ⏳ | 依挑選項目各自獨立 commit |
 | 收尾 | 精簡規劃檔、歸檔為 `.done.T05-qe.md`、更新 `TASKS_B.md` | ⏳ | 收尾獨立 commit |

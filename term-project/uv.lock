@@ -3728,7 +3728,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "ranx", specifier = ">=0.3.21" }]
-llm = [{ name = "openai" }]
+llm = [{ name = "openai", specifier = ">=3.69.1" }]
 verify = [{ name = "pyserini", specifier = ">=2.5.0" }]
 web = []
 
