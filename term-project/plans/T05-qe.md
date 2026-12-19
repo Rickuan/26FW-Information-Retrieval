@@ -14,7 +14,7 @@
 | T05-04 | Composer：`compose(orig, expansion, λ) -> dict`（`qe.py`） | ✅ | `fc6ac79` |
 | T05-05 | Rocchio PRF（自寫）：`expand(query)`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `d15e585`（WANDS 真索引 expansion & run 已產出） |
 | T05-06 | RM3（自寫）：使用 `doc_vector`、`collection_stats`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `9d32168`（WANDS 真索引 expansion & run 已產出） |
-| T05-07 | LLM-QE runner + `qe` CLI 整合（`qe.py`）+ 20 筆擴展品質人工抽樣（`qe_sample_review.md`） | ✅ | `e54310f`（480/480 LLM 生成、run 檔與 20 筆抽樣報告完成） |
+| T05-07 | LLM-QE runner + `qe` CLI 整合（`qe.py`）+ 20 筆擴展品質人工抽樣（`qe_sample_review.md`） | ✅ | `e54310f`、`c716fb4`（480/480 LLM 生成、run 檔與 20 筆抽樣報告完成） |
 | T05-08 | Demo 用即時 LLM 介面（不讀寫正式快取，僅寫入 `output/cache/llm_demo/`） | ✅ | `6eebe2f` |
 | 加分 | 必做驗收後再評估是否納入：`T05-12`（#10）、`T05-09`（#12）、`T05-10`（#16）、`T05-11`（#17）、`T05-13`（#20）、`T05-14`（#21）、`T05-15`（#22） | ⏳ | 依挑選項目各自獨立 commit |
 | 收尾 | 歸檔為 `.done.T05-qe.md`、更新 `TASKS_B.md` | ⏳ | 收尾獨立 commit |
@@ -26,7 +26,7 @@
   - **D-22**（共同）：QE 是否疊在 BM25F 上（`T05-12`），不阻塞必做工項。
   - **D-05**（共同）：`output/expansions/` 與 `output/cache/llm/` 交接產物版控方式；定案前所有 `output/` 維持 gitignore，`output/cache/llm_demo/` 一律不進版控。
 - **實作與執行留意事項**：
-  - `gemini-3.5-flash-lite` Free Tier 配額為 RPM 15 / TPM 250k / **RPD 500**；目前設 `rate_limit_rpm = 12`（每 5 秒 1 筆，480 筆約 40 分鐘），smoke test 已消耗 1 筆，今日剩餘約 19 筆餘裕。
+  - `gemini-3.5-flash-lite` Free Tier 配額為 RPM 15 / TPM 250k / **RPD 500**；以 `rate_limit_rpm = 12` 完成 480 筆正式生成（含 smoke test 共 481/500），後續後處理與重跑直接讀 `output/cache/llm/` 不再呼叫 API。
   - 空白擴展允許為 `{}`，composer 遇空 `expansion` 退回 `orig`、遇空 `orig` 回傳 `{}`；擴展檔權重保留原 query 詞並四捨五入至 6 位小數，尾差補至最大權重詞。
   - API key 優先讀 `config.local.toml` `[llm].api_key_env` 指定的環境變數，未設則回退 `[llm].api_key`（不入版控）；快取檔嚴禁寫入 API key。
 
@@ -55,7 +55,7 @@ expansion jsonl + config λ ──▶ qe.py (compose) ──▶ engine.search() 
 - **`src/qe_ir/prf.py`**：自寫 `RocchioExpander` 與 `RM3Expander`（只透過 `api.py` 存取索引，不重複呼叫 `analyze()`），提供 `expand(query)` 與 `expand_batch()`。
 - **`src/qe_ir/qe.py`**：`compose(orig, expansion, lam)`、`load_expansions_jsonl`（檢查 `analyzer_ver` 並封鎖 `llm_demo`）、`run_qe()`、`qe` CLI（`llm-generate`、`rocchio`、`rm3`、`run`）。
 
-## 2. 子工項狀態與剩餘驗收（AC）
+## 2. 子工項狀態與驗收結果（AC）
 
 ### 已完成（單元測試 25/25 PASS）
 - **T05-01**：`LLMClient` 抽象、`MockLLMClient`、`OpenAICompatClient`、`DiskCache`（`sha256(model, prompt, params)`、阻擋 `llm_demo`、不含 API key）、指數退避重試與 RPM 限速。
@@ -69,7 +69,7 @@ expansion jsonl + config λ ──▶ qe.py (compose) ──▶ engine.search() 
 
 ### 已完成（T05-07）
 - 已完成 480/480 正式 LLM 生成（`failed=0`，耗時 `41m58s`），產出 `output/expansions/llm__gemini-3.5-flash-lite__v1.jsonl`（686 KB，479/480 標準 JSON，1 筆 `qid=105` fallback 正常解析）與 `output/runs/wands__bm25__llm_v1__lam05.trec` + `.meta.json`。
-- 已完成 20 筆隨機抽樣人工檢視（`seed=42`），寫入 `docs/reports/qe_sample_review.md`。
+- 已完成 20 筆隨機抽樣人工檢視（`seed=42`），見 [qe_sample_review.md](../docs/reports/qe_sample_review.md)：18/20 品質良好、1/20 離題（`qid=352` `amarillo`）、1/20 領域不符（`qid=383` `minnestrista`，corpus 原無結果）、0/20 幻覺與疑似複述商品名。
 
 ### 加分項索引（暫列，依 `TASKS_B.md`）
 - `T05-12`（#10）QE 疊 BM25F（⏳ D-22）、`T05-09`（#12）`λ` 敏感度、`T05-10`（#16）RM3 網格、`T05-11`（#17）Rocchio 敏感度、`T05-13`（#20）Prompt 消融、`T05-14`（#21）LLM-QE + RM3、`T05-15`（#22）Pyserini RM3 交叉驗證。
