@@ -139,5 +139,43 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.path("data", "raw_dir"), PROJECT_ROOT / "dataset" / "raw")
 
 
+class ConfigViewTest(unittest.TestCase):
+    """`get_config_view()`：唯讀、不複製；`get_config()` 仍回傳可修改的深複本。"""
+
+    def test_view_is_read_only_and_reused(self) -> None:
+        from qe_ir import config as cm
+
+        view = cm.get_config_view()
+        self.assertIs(view, cm.get_config_view())  # 不複製
+        with self.assertRaises(TypeError):
+            view["rank"] = {}  # type: ignore[index]
+        with self.assertRaises(TypeError):
+            view["rank"]["k1"] = 9.0  # type: ignore[index]  巢狀表格也唯讀
+        self.assertIsInstance(view.get("experiments", ()), tuple)  # 陣列 → tuple
+        self.assertEqual(view["rank"]["k1"], cm.get_config().get("rank", "k1"))
+
+    def test_mutating_get_config_does_not_leak(self) -> None:
+        from qe_ir import config as cm
+
+        k1 = cm.get_config().get("rank", "k1")
+        cfg = cm.get_config()
+        cfg.data["rank"]["k1"] = 99.0
+        cfg.data["analyze"]["stemming"] = not cfg.data["analyze"].get("stemming", True)
+        cfg.data.setdefault("experiments", []).append({"run_name": "x"})
+        self.assertEqual(cm.get_config().get("rank", "k1"), k1)
+        self.assertEqual(cm.get_config_view()["rank"]["k1"], k1)
+        self.assertNotIn({"run_name": "x"}, list(cm.get_config().data.get("experiments", [])))
+
+    def test_frozen_snapshot(self) -> None:
+        from qe_ir.config import Config
+
+        cfg = Config({"a": {"b": [1, {"c": 2}]}})
+        view = cfg.frozen()
+        self.assertEqual(view["a"]["b"][1]["c"], 2)
+        self.assertIs(view, cfg.frozen())
+        with self.assertRaises(TypeError):
+            view["a"]["b"][1]["c"] = 3  # type: ignore[index]
+
+
 if __name__ == "__main__":
     unittest.main()

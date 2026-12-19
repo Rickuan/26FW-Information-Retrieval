@@ -59,9 +59,10 @@ def metric_names(map_depth: int) -> list[str]:
 def b_ties_follow_contract() -> bool:
     """探測 B 的 `evaluate_run()` 是否依 `api.sort_key` 處理同分（D-36）。
 
-    兩篇文件分數只差 1e-9（四捨五入 6 位後同分），契約要求 docid "1" 排在 "2" 之前。
+    兩篇文件分數只差 1e-9（四捨五入 6 位後同分），契約要求 docid "10" 排在 "11" 之前。
+    docid 用 2 個字元（與 fixture 相同寬度）：ranx 依 docid 字串寬度分別以 numba 編譯，換寬度會多花數秒。
     """
-    means, _ = ev.evaluate_run({"q": [("2", 1.0 + 1e-9), ("1", 1.0)]}, {"q": {"1": 1, "2": 0}})
+    means, _ = ev.evaluate_run({"q": [("11", 1.0 + 1e-9), ("10", 1.0)]}, {"q": {"10": 1, "11": 0}})
     return means["ndcg@10"] == 1.0
 
 

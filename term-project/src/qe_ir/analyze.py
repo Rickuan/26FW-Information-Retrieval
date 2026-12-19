@@ -175,19 +175,38 @@ class Analyzer:
     __call__ = analyze
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _analyzer_for(settings_json: str) -> Analyzer:
     return Analyzer(json.loads(settings_json))
 
 
-def analyzer_from_config(cfg: Any = None) -> Analyzer:
-    """以 config 的 `[analyze]` 區段建立（並快取）analyzer；cfg 為 None 時讀 `get_config()`。"""
-    if cfg is None:
-        from qe_ir.config import get_config
+def analyzer_for_settings(section: Mapping[str, Any]) -> Analyzer:
+    """依 `[analyze]` 的**實際設定**（補上預設值、驗證後）取得快取的 analyzer。
 
-        cfg = get_config()
-    section = cfg.data.get("analyze", {})
-    return _analyzer_for(json.dumps(section, sort_keys=True))
+    實際設定相同（例如 `{}` 與明寫預設值）→ 同一個 analyzer；不同（例如網格覆寫 stemming）→ 不同的
+    analyzer 與 `analyzer_ver`。規則版號、單位清單是程式常數，已含在 `analyzer_ver` 中。
+    """
+    return _analyzer_for(json.dumps(validate_settings(section), sort_keys=True))
+
+
+_default: tuple[Any, Analyzer] | None = None  # (設定檢視, analyzer)：預設設定的快速路徑
+
+
+def analyzer_from_config(cfg: Any = None) -> Analyzer:
+    """config 的 `[analyze]` 區段對應的 analyzer（快取）。
+
+    cfg 為 None 時讀 `config.get_config_view()`（唯讀、不複製），不呼叫會深拷貝整份設定的 `get_config()`；
+    設定檢視物件不變時直接重用上次的 analyzer。
+    """
+    global _default
+    if cfg is not None:
+        return analyzer_for_settings(cfg.data.get("analyze", {}))
+    from qe_ir.config import get_config_view
+
+    view = get_config_view()
+    if _default is None or _default[0] is not view:
+        _default = (view, analyzer_for_settings(view.get("analyze", {})))
+    return _default[1]
 
 
 def analyze(text: str) -> list[str]:

@@ -255,6 +255,15 @@ class InputTest(unittest.TestCase):
     def test_tie_probe_returns_bool(self) -> None:
         self.assertIsInstance(rx.b_ties_follow_contract(), bool)
 
+    def test_tie_probe_detects_both_cases(self) -> None:
+        """探測只依 B 的 evaluate_run 結果判斷：依契約排序 → True；未依契約 → False。"""
+        with mock.patch.object(rx.ev, "evaluate_run", return_value=({"ndcg@10": 1.0}, {})) as m:
+            self.assertTrue(rx.b_ties_follow_contract())
+        (results, qrels), _ = m.call_args
+        self.assertEqual({len(d) for d, _ in results["q"]} | {len(d) for d in qrels["q"]}, {2})  # fixture 寬度
+        with mock.patch.object(rx.ev, "evaluate_run", return_value=({"ndcg@10": 0.0}, {})):
+            self.assertFalse(rx.b_ties_follow_contract())
+
 
 class CommandTest(unittest.TestCase):
     def test_fixture_command_writes_table(self) -> None:
