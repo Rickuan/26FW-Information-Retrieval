@@ -23,11 +23,11 @@
 | D-14 | Pyserini／Java 的用途與安裝 | 只用於 BM25 驗證與選配的 RM3 交叉驗證；JDK 21，由成員 A 在本機安裝；Pyserini 只在本機安裝（verify 分組），安裝困難時改為直接呼叫 Anserini jar | ✅ | T02-06 |
 | D-15 | Pyserini 比對的門檻 | WANDS 480 query 平均：top-10／top-100 重疊率 ≥ 0.90、Kendall τ ≥ 0.80、\|ΔnDCG@10\| ≤ 0.01；同分文件先以相同規則排序；未達門檻時停下調查並回報，不自動判定失敗（決策紀錄 2026-12-15） | ✅ | T02-06、T02-07 |
 | D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分、固定 seed | ⏳ | T04-06 |
-| D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | 小型快速模型、低溫度；上限由 B 決定 | ⏳ | T05-01、T05-02 |
-| D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文；不得使用任何 test query（即全部 480 個 query） | ⏳ | T05-02 |
-| D-19 | λ_llm 預設值 | — | ⏳ | T05-04、T05-07、T05-09 |
-| D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | — | ⏳ | T05-05 |
-| D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | — | ⏳ | T05-06 |
+| D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | Google AI Studio（Gemini API Free Tier）透過 `openai` SDK（`llm` 選配分組）呼叫 OpenAI-compatible 端點；`temperature = 0`、`max_budget_usd = 0.0`；API key 走環境變數（`config.local.toml` `[llm] api_key_env`） | ✅ | T05-01、T05-02 |
+| D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文 + 結構化 JSON（`keywords` 8～12 詞、`pseudo_doc` 1～2 句）+ 1-shot 跨品類自編電商例子（非家具）；嚴禁使用任何 WANDS 480 query 或 qrels | ✅ | T05-02 |
+| D-19 | λ_llm 預設值 | `lambda_llm = 0.5`、`llm_keywords_weight = 0.6`（`keywords` / `pseudo_doc` 各自 `analyze()` 一次並正規化後按 `0.6 / 0.4` 混合） | ✅ | T05-04、T05-07、T05-09 |
+| D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | `fb_docs = 10`、`fb_terms = 20`、`lambda_rocchio = 0.6`、`gamma = 0.0`、`feedback_model = "bm25"`；文件向量權重採 `tf · idf` | ✅ | T05-05 |
+| D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | `fb_docs = 10`、`fb_terms = 20`、`lambda_rm3 = 0.5`、`feedback_model = "bm25"`；`P(d\|q)` 以 feedback BM25 分數線性正規化、`P(w\|d)` 採 MLE | ✅ | T05-06 |
 | D-22 | QE 是否疊在 BM25F 上 | 由 A、B 共同決定是否做；若做，由 B 執行 | ⏳ | T05-12 |
 | D-23 | 分級映射與二元門檻；qrels 去重；無相關文件的 query | 預設值，可在 config 修改：映射見 [CONTRACTS §10](CONTRACTS.md#10-評估協議)；去重取最高 grade；query 366 照實保留（決策紀錄 2026-12-15） | ✅（預設值） | T06-01、T01-03、T01-04、T06-02 |
 | D-24 | 指標集合與 MAP 截斷深度 | nDCG@10、Recall@100、MAP、judged@10；`map_depth = 1000`（與 run 深度一致） | ✅ | T06-02 |
@@ -86,3 +86,8 @@
 | 2026-12-16 | D-24 | `map_depth = 1000`，對應 TREC / `ranx` `map@1000` | 與 `[output] depth = 1000` 及 T02-07 健全性檢查口徑一致 |
 | 2026-12-16 | D-26 | `sig_test = "ttest"`（同時支援 `"fisher"` 置換檢定）、`alpha = 0.05`、`mtc_method = "holm"`（支援 `"none"` 關閉） | paired t-test 為標準 IR 顯著性檢定，搭配 Holm-Bonferroni 控制多方法比較之 family-wise error rate |
 | 2026-12-16 | D-27 | `win_tie_epsilon = 0.01`（`\|Δ nDCG@10\| < ε` 視為平手） | 過濾微小數值波動，供 T07-01 贏/輸/平分析共用 |
+| 2026-12-19 | D-17 | Google AI Studio（Gemini API Free Tier）透過 `openai` SDK（`pyproject.toml` 選配分組 `llm`）呼叫 OpenAI-compatible 端點（`https://generativelanguage.googleapis.com/v1beta/openai/`）；`temperature = 0.0`、`max_budget_usd = 0.0`、`max_retries = 3`；API key 優先讀 `config.local.toml` `[llm] api_key_env` 指定的環境變數，未設則回退 `[llm] api_key`（不入版控）；實際 `model` id 與 `rate_limit_rpm` 於呼叫 API 前對照 AI Studio 後台填入 | 免綁卡、保持 provider-agnostic（換供應商只改 `base_url`／`model`），不影響 core／CI 依賴 |
+| 2026-12-19 | D-18 | Prompt 採英文 + 結構化 JSON（`keywords`：8～12 個同義詞／子分類／材質風格詞；`pseudo_doc`：1～2 句客觀商品頁描述）+ 1-shot 跨品類自編電商例子（如 `wireless noise cancelling headphones`，非家具）；嚴禁包含任何 WANDS 480 query 或 qrels | 結構化輸出利於後續 `T05-13` 以同一份快取做組成消融；跨品類 1-shot 穩定格式且零資料洩漏 |
+| 2026-12-19 | D-19 | `lambda_llm = 0.5`（`final = 0.5·orig + 0.5·expansion`），`llm_keywords_weight = 0.6`（`keywords` / `pseudo_doc` 分別 `analyze()` 一次並各自正規化後按 `0.6 / 0.4` 混合，缺一欄則用另一欄 100%） | 主表固定值，避免調參；`λ` 敏感度放 `T05-09`，組成消融放 `T05-13` |
+| 2026-12-19 | D-20 | Rocchio：`fb_docs = 10`、`fb_terms = 20`、`lambda_rocchio = 0.6`、`gamma = 0.0`、`feedback_model = "bm25"`；文件向量權重採 TF-IDF（`tf · idf`，`idf` 取自 `collection_stats`）；負權重截為 0 後取 top-20 再正規化 | 標準正向 PRF 設定、主表固定值；敏感度放 `T05-11` |
+| 2026-12-19 | D-21 | RM3：`fb_docs = 10`、`fb_terms = 20`、`lambda_rm3 = 0.5`、`feedback_model = "bm25"`；`P(d\|q)` 以 feedback 文件 BM25 分數線性正規化、`P(w\|d)` 採 MLE（`tf / len(d)`），加權求和得 RM1 後取 top-20 再正規化；原 query 混合交給 composer `lambda_rm3` | 課本預設且符合 CONTRACTS §3「不存最終 query」原則；敏感度放 `T05-10` |
