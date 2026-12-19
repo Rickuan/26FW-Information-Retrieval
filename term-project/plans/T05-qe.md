@@ -14,7 +14,7 @@
 | T05-04 | Composer：`compose(orig, expansion, λ) -> dict`（`qe.py`） | ✅ | `fc6ac79` |
 | T05-05 | Rocchio PRF（自寫）：`expand(query)`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `d15e585`（WANDS 真索引 expansion & run 已產出） |
 | T05-06 | RM3（自寫）：使用 `doc_vector`、`collection_stats`、批次 jsonl、run 輸出（`prf.py`） | ✅ | `9d32168`（WANDS 真索引 expansion & run 已產出） |
-| T05-07 | LLM-QE runner + `qe` CLI 整合（`qe.py`）+ 20 筆擴展品質人工抽樣（`qe_sample_review.md`） | 🚧 | `e54310f`（程式與 `--dry-run` 已驗證；待 480 筆 LLM 生成與 20 筆抽樣） |
+| T05-07 | LLM-QE runner + `qe` CLI 整合（`qe.py`）+ 20 筆擴展品質人工抽樣（`qe_sample_review.md`） | ✅ | `e54310f`（480/480 LLM 生成、run 檔與 20 筆抽樣報告完成） |
 | T05-08 | Demo 用即時 LLM 介面（不讀寫正式快取，僅寫入 `output/cache/llm_demo/`） | ✅ | `6eebe2f` |
 | 加分 | 必做驗收後再評估是否納入：`T05-12`（#10）、`T05-09`（#12）、`T05-10`（#16）、`T05-11`（#17）、`T05-13`（#20）、`T05-14`（#21）、`T05-15`（#22） | ⏳ | 依挑選項目各自獨立 commit |
 | 收尾 | 歸檔為 `.done.T05-qe.md`、更新 `TASKS_B.md` | ⏳ | 收尾獨立 commit |
@@ -67,12 +67,9 @@ expansion jsonl + config λ ──▶ qe.py (compose) ──▶ engine.search() 
   - `output/expansions/rm3__d10_t20.jsonl` → `output/runs/wands__bm25__rm3__lam05.trec`
 - **T05-08**：`expand_query_live_for_demo` 繞過正式快取、僅寫入 `output/cache/llm_demo/`、回傳 `qid=None`。
 
-### 進行中（T05-07 剩餘驗收）
-- 已完成 `qe` CLI 與 stub 上的 run 驗證，並在真索引通過 `qe llm-generate --dry-run`（`total=480`、`est_tokens=196,505`）。
-- **待執行**：
-  1. 跑 `uv run python src/main.py qe llm-generate --failure-log output/cache/llm_failures.jsonl` 產出正式快取與 `output/expansions/llm__gemini-3.5-flash-lite__v1.jsonl`。
-  2. 產出 `wands__bm25__llm_v1__lam05.trec` + `.meta.json`。
-  3. 抽樣 20 筆 LLM 擴展人工檢視（幻覺、複述商品名、離題），寫入 `docs/reports/qe_sample_review.md`。
+### 已完成（T05-07）
+- 已完成 480/480 正式 LLM 生成（`failed=0`，耗時 `41m58s`），產出 `output/expansions/llm__gemini-3.5-flash-lite__v1.jsonl`（686 KB，479/480 標準 JSON，1 筆 `qid=105` fallback 正常解析）與 `output/runs/wands__bm25__llm_v1__lam05.trec` + `.meta.json`。
+- 已完成 20 筆隨機抽樣人工檢視（`seed=42`），寫入 `docs/reports/qe_sample_review.md`。
 
 ### 加分項索引（暫列，依 `TASKS_B.md`）
 - `T05-12`（#10）QE 疊 BM25F（⏳ D-22）、`T05-09`（#12）`λ` 敏感度、`T05-10`（#16）RM3 網格、`T05-11`（#17）Rocchio 敏感度、`T05-13`（#20）Prompt 消融、`T05-14`（#21）LLM-QE + RM3、`T05-15`（#22）Pyserini RM3 交叉驗證。
