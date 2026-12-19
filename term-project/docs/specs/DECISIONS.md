@@ -12,7 +12,7 @@
 | D-03 | 測試框架、位置、命名與匯入方式 | 見 [CONTRACTS §1.2](CONTRACTS.md#12-測試規則) | ✅ | 全部 |
 | D-04 | 目錄結構、設定檔、入口與輸出目錄 | 以 HW3 為範本：程式只放 `src/`（入口 `src/main.py` + 平放的 `src/qe_ir/`）；無 Makefile、`scripts/`、`notebooks/`、`tests/`；`config.toml`（含實驗網格 `[[experiments]]`）+ 不進版控的 `config.local.toml`（範例檔 `config.local.toml.example`）；fixture 放 `fixtures/`；原始資料放 `dataset/raw/`（手動下載），衍生產物放 `output/`（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)） | ✅ | T00-01 |
 | D-05 | 交接產物（`output/expansions/`、`output/cache/llm/`）的版控與交接方式 | 建議兩目錄進版控（估計必做約 4–5 MB），其餘 `output/` 仍 ignore；備案為 GitHub Release 附件。與根目錄 `AGENTS.md` §7.2 衝突，需確認例外。`output/cache/llm_demo/` 一律不進版控（[CONTRACTS §1.1](CONTRACTS.md#11-交接產物的版控)） | ⏳ | T00-01、T03-01、T08-02 |
-| D-06 | 運算資源（RAM、磁碟）、Python 版本 | 假設僅 CPU；Python 依 repo 設定 | ⏳ | T04-04 |
+| D-06 | 運算資源（RAM、磁碟）、Python 版本 | 僅 CPU；效率數字附 CPU 型號、RAM、Python 版本，不跨機器比較 | ✅ | T04-04 |
 | D-07 | 報告語言、格式與交付規範 | 依課程規定 | ⏳ | T08-01、T08-04 |
 | D-08 | 資料授權與引用（WANDS） | MIT License；來源 commit、引用格式記錄於 [DATA.md](DATA.md) | ✅ | T01-01 |
 | D-09 | 文件欄位組成 | 分欄位 name、class、category（保留 `/` 分層）、description、features，外加串接欄位 `contents`（依 T01-01 確認欄位存在）；T01 的處理規則見決策紀錄 2026-12-15 | ✅ | T01-02 |
@@ -22,7 +22,7 @@
 | D-13 | BM25F 兩種變體的定義；idf；VSM 權重方案 | 依 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)，b_f = b；BM25 類 idf = ln(1 + (N − df + 0.5)/(df + 0.5))，df 與 N 取自 contents；VSM 為文件端 ltc、query 端乘 idf（見決策紀錄 2026-12-11） | ✅ | T00-03、T02-03、T02-04 |
 | D-14 | Pyserini／Java 的用途與安裝 | 只用於 BM25 驗證與選配的 RM3 交叉驗證；JDK 21，由成員 A 在本機安裝；Pyserini 只在本機安裝（verify 分組），安裝困難時改為直接呼叫 Anserini jar | ✅ | T02-06 |
 | D-15 | Pyserini 比對的門檻 | WANDS 480 query 平均：top-10／top-100 重疊率 ≥ 0.90、Kendall τ ≥ 0.80、\|ΔnDCG@10\| ≤ 0.01；同分文件先以相同規則排序；未達門檻時停下調查並回報，不自動判定失敗（決策紀錄 2026-12-15） | ✅ | T02-06、T02-07 |
-| D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分、固定 seed | ⏳ | T04-06 |
+| D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分；seed 取 `[output] seed`（42）；query 366 照常分配 | ✅ | T04-06 |
 | D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | 小型快速模型、低溫度；上限由 B 決定 | ⏳ | T05-01、T05-02 |
 | D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文；不得使用任何 test query（即全部 480 個 query） | ⏳ | T05-02 |
 | D-19 | λ_llm 預設值 | — | ⏳ | T05-04、T05-07、T05-09 |
@@ -41,6 +41,8 @@
 | D-32 | T02 新增依賴與分組 | numpy → core；pyserini → verify（只在本機安裝）；ranx → dev（CI 會安裝） | ✅ | T02-02、T02-06、T02-07 |
 | D-33 | API.md 新增 `open_engine("index")` | 只新增 kind，簽名不變；`corpus_path` 為 None 時載入磁碟索引，有給時在記憶體中建索引 | ✅ | T02-03 |
 | D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
+| D-35 | T04 排序實驗的呈現方式 | 主表檢定 nDCG@10、Recall@100、MAP（各一個 Holm family），judged@10 不檢定；condensed-list 只作表下對照列；表格產物登記於 [CONTRACTS §2](CONTRACTS.md#2-資料契約)；`docs/reports/experiments.md` 進版控（見決策紀錄 2026-12-19） | ✅ | T04-01、T04-02、T04-08 |
+| D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ⏳ 修正中 | T04-01、T06-02 |
 
 ## 決策紀錄
 
@@ -86,3 +88,7 @@
 | 2026-12-16 | D-24 | `map_depth = 1000`，對應 TREC / `ranx` `map@1000` | 與 `[output] depth = 1000` 及 T02-07 健全性檢查口徑一致 |
 | 2026-12-16 | D-26 | `sig_test = "ttest"`（同時支援 `"fisher"` 置換檢定）、`alpha = 0.05`、`mtc_method = "holm"`（支援 `"none"` 關閉） | paired t-test 為標準 IR 顯著性檢定，搭配 Holm-Bonferroni 控制多方法比較之 family-wise error rate |
 | 2026-12-16 | D-27 | `win_tie_epsilon = 0.01`（`\|Δ nDCG@10\| < ε` 視為平手） | 過濾微小數值波動，供 T07-01 贏/輸/平分析共用 |
+| 2026-12-19 | D-06 | 僅 CPU；效率數字（T04-04）附 CPU 型號、RAM、Python 版本，不跨機器比較 | 兩位成員機器不同，延遲只在同一台機器上比較才有意義 |
+| 2026-12-19 | D-16 | 5-fold CV 隨機切分，seed 取 `[output] seed`（42）；query 366（無相關文件）照常分配到 fold | 480 個 query 無天然分組；固定 seed 可重現；排除 query 366 會讓 CV 與主表的 query 集合不同 |
+| 2026-12-19 | D-35 | (1) T04-01 主表 baseline 為 bm25；nDCG@10、Recall@100、MAP 各以 B 的 `significance_test()` 檢定（ttest、α = 0.05、Holm，每個指標一個 family，m = 3），judged@10 只描述；(2) condensed-list nDCG@10（B 的 `evaluate_condensed()`）只放表下對照列，結論以標準評估為準；(3) `rank_models.{md,csv}` 登記於 CONTRACTS §2；(4) `docs/reports/experiments.md`（T04-02）進版控，fixture 版只在測試暫存目錄產生；根目錄 AGENTS §7.2 只規範 `output/`，不需例外；(5) T04-08 的 k1 敏感度擴及 bm25f_a（只加 k1 一維） | (1) RQ3 需要三個指標的結論，B 的 `format_markdown_table()` 只檢定主指標；(2) 避免讀者把 condensed 當主指標；(3) T08-03 會讀這份表；(5) 驗證「k1 未針對 BM25F-a 調整」的假設（plans/T04-experiments.md §4 H3） |
+| 2026-12-19 | D-36 | ranx 依分數重排、同分順序不依契約：B 的 `evaluate_run()` 與 A 的 `verify.py`（`effectiveness()`、`ndcg10()`）都直接把分數交給 ranx；`judged_at_k()` 以原始 float 排序，與 `api.sort_key`（四捨五入 6 位）不同。修法：交給 ranx 前一律先依 `api.sort_key` 排序（以名次換算的遞減分數傳入），全系統只有一套同分規則。A 的部分在 T04-01 修正（第 0 步）並重算 D-15、D-34；B 的部分由成員 A 於 PR 建議 B 採用相同作法 | WANDS 同分多（top-100 同分比例 0.119，D-15），會影響 nDCG@10、MAP；同一份 run 在不同模組評估應得到相同數字 |
