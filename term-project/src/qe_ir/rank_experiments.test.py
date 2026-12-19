@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import rank_experiments as rx
 from qe_ir import runs as runs_mod
@@ -101,6 +102,81 @@ class ModelTableTest(unittest.TestCase):
         self.assertIn("偏向未標註文件較多的系統", md)  # condensed-list 的偏差須註明，不下歸因結論
         self.assertNotIn("**暫定**", rx.format_markdown(
             self.rows, baseline=BASE, settings=self.settings, n_queries=len(self.qrels)))
+
+
+class AblationTest(unittest.TestCase):
+    """T04-05：欄位消融（fixture，記憶體內）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = test_config()
+        cls.settings = ev.eval_settings(cls.cfg)
+        cls.results, cls.full, cls.exps, cls.qrels = rx.fixture_ablation(cls.cfg)
+        cls.rows = rx.ablation_table(cls.results, cls.full, cls.qrels, cls.settings, seed=42)
+
+    def test_experiment_list(self) -> None:
+        exps = rx.ablation_experiments(self.cfg, dataset="wands")
+        self.assertEqual(len(exps), 10)
+        self.assertEqual([e["run_name"].split("__")[3] for e in exps[:5]],
+                         ["w02211", "w30211", "w32011", "w32201", "w32210"])  # api.FIELDS 順序
+        self.assertEqual([rx.removed_field(e) for e in exps[:5]], list(api.FIELDS))
+        self.assertEqual({e["model"] for e in exps}, set(rx.ABLATION_MODELS))
+
+    def test_config_grid_has_every_ablation(self) -> None:
+        """config.toml 的 [[experiments]] 必須包含消融清單（run --grid 才會產生它們）。"""
+        grid = {e["run_name"]: e for e in self.cfg.data.get("experiments", [])}
+        for e in rx.ablation_experiments(self.cfg):
+            with self.subTest(run=e["run_name"]):
+                self.assertIn(e["run_name"], grid)
+                self.assertEqual({k: grid[e["run_name"]].get(k) for k in e}, e)
+
+    def test_rows_and_baselines(self) -> None:
+        n_metrics = len(rx.metric_names(int(self.settings["map_depth"])))
+        self.assertEqual(len(self.rows), 2 * 6 * n_metrics)
+        for r in self.rows:
+            if r["run_name"] in self.full.values():
+                self.assertIsNone(r["delta"])
+            else:
+                self.assertIsNotNone(r["delta"])
+
+    def test_significance_family_is_per_model(self) -> None:
+        kw = {"binary_threshold": int(self.settings["binary_threshold"]),
+              "map_depth": int(self.settings["map_depth"])}
+        model = "bm25f_a"
+        per_q = {n: ev.evaluate_run(res, self.qrels, **kw)[1] for n, res in self.results[model].items()}
+        base = self.full[model]
+        expected = ev.significance_test(
+            per_q[base]["ndcg@10"], {n: per_q[n]["ndcg@10"] for n in per_q if n != base},
+            method=self.settings["sig_test"], mtc_method=self.settings["mtc_method"],
+            alpha=self.settings["alpha"], seed=42)
+        got = {r["run_name"]: r for r in self.rows if r["metric"] == "ndcg@10"}
+        self.assertEqual(len(expected), 5)
+        for e in expected:
+            self.assertEqual(got[e["run_name"]]["adj_p"], e["adj_p"])
+
+    def test_markdown(self) -> None:
+        weights = {f: self.cfg.get("rank", "field_weights")[f] for f in api.FIELDS}
+        kw = dict(exps=self.exps, full_runs=self.full, settings=self.settings, n_queries=len(self.qrels),
+                  base_weights=weights)
+        md = rx.format_ablation(self.rows, **kw)
+        self.assertIn("# 欄位消融（敏感度分析）", md)
+        self.assertIn("## bm25f_a", md)
+        self.assertIn("## bm25f_b", md)
+        self.assertIn("移除任一欄位都沒有使 nDCG@10 下降", md)  # fixture 上 nDCG@10 全為 1
+        rows = [dict(r) for r in self.rows]
+        for r in rows:
+            if r["run_name"] == "fixture__bm25f_a__none__w30211" and r["metric"] == "ndcg@10":
+                r["delta"] = -0.2
+        self.assertIn("移除 `class` 時 nDCG@10 下降最多（-0.2000）", rx.format_ablation(rows, **kw))
+
+    def test_fixture_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(action="ablation", fixture=True, out_dir=Path(tmp))
+            with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            self.assertTrue((Path(tmp) / "rank_ablation.csv").is_file())
+            self.assertTrue((Path(tmp) / "rank_ablation.md").is_file())
 
 
 class InputTest(unittest.TestCase):

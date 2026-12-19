@@ -484,6 +484,26 @@ def _engine_params(engine: Any) -> dict[str, Any]:
     return {"k1": engine.k1, "b": engine.b, "field_weights": dict(engine.field_weights)}
 
 
+def search_queries(cfg: Any, engine: Any, model: str, queries: Iterable[Mapping[str, str]],
+                   k: int | None = None) -> tuple[dict[str, list[tuple[str, float]]], list[float]]:
+    """以 cfg 的 `[analyze]` 斷詞（原始 tf 當權重，等同 `search_text`）檢索；回傳 (結果, 每個 query 的秒數)。"""
+    import time
+    from collections import Counter
+
+    from qe_ir.analyze import analyzer_from_config
+
+    analyzer = analyzer_from_config(cfg)
+    if analyzer.version != engine.analyzer_ver:
+        raise ValueError(f"analyzer_ver {analyzer.version} 與索引 {engine.analyzer_ver} 不同")
+    depth = k if k is not None else cfg.get("output", "depth")
+    results, latency = {}, []
+    for q in queries:
+        s = time.perf_counter()
+        results[q["qid"]] = engine.search(dict(Counter(analyzer.analyze(q["query"]))), model, k=depth)
+        latency.append(time.perf_counter() - s)
+    return results, latency
+
+
 def produce_run(cfg: Any, engine: Any, model: str, run_name: str, queries_path: Path, out_dir: Path,
                 inputs: Iterable[Path], index_info: Mapping[str, Any], extra: Mapping[str, Any] | None = None,
                 load_s: float = 0.0) -> tuple[Path, dict[str, Any], int]:
@@ -492,27 +512,21 @@ def produce_run(cfg: Any, engine: Any, model: str, run_name: str, queries_path: 
     query 以 cfg 的 `[analyze]` 斷詞（等同 `search_text`，但 stemming 覆寫時用該實驗自己的 analyzer）。
     """
     import time
-    from collections import Counter
 
     import numpy as np
 
-    from qe_ir.analyze import analyzer_from_config
     from qe_ir.data import read_queries
 
     check_run_name(run_name)
-    analyzer = analyzer_from_config(cfg)
-    if analyzer.version != engine.analyzer_ver:
-        raise ValueError(f"{run_name}：analyzer_ver {analyzer.version} 與索引 {engine.analyzer_ver} 不同")
     depth = cfg.get("output", "depth")
     queries = read_queries(queries_path)
     t0 = time.perf_counter()
     engine.search({"__warmup__": 1.0}, model, k=1)  # impact 陣列在此計算，不算進 query 延遲
     t_impact = time.perf_counter() - t0
-    results, latency = {}, []
-    for q in queries:
-        s = time.perf_counter()
-        results[q["qid"]] = engine.search(dict(Counter(analyzer.analyze(q["query"]))), model, k=depth)
-        latency.append(time.perf_counter() - s)
+    try:
+        results, latency = search_queries(cfg, engine, model, queries, depth)
+    except ValueError as exc:
+        raise ValueError(f"{run_name}：{exc}") from exc
     lat = np.asarray(latency) * 1000
     timing = {"load_s": round(load_s, 3), "impact_s": round(t_impact, 3), "queries": len(queries),
               "total_s": round(float(lat.sum()) / 1000, 3), "p50_ms": round(float(np.percentile(lat, 50)), 3),

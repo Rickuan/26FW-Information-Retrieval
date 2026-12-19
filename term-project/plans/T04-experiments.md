@@ -17,7 +17,9 @@
 | 2 | RQ3 分析：BM25F-a vs BM25F-b（§4，含未標註文件抽樣） | T07-01 可選 | ⏳ | `✨ feat(rank-report): rq3 field analysis` |
 | 3 | B 修正同分排序後重跑（§3）；表格與登錄表轉正式 | **B 修正**（D-36） | ⏳ | `📝 doc(reports): regenerate experiments` |
 | 加分 | T04-03 網格 `run --grid`（§5） | QE 項目待 T05-04 | ✅ 未 commit | `♻️ refactor(runs): produce_run`、`✨ feat(runs): experiment grid` |
-| 加分 | T04-05 欄位消融 → T04-04 效率 → 檢查 7 → T04-06／07／08 | T04-06 用 B 的 `evaluate_run` | ⏳ | 各 task 各自 PR |
+| 加分 | T04-05 欄位消融（§5）；WANDS 表已產生（暫定） | — | ✅ 未 commit | `♻️ refactor(runs): search_queries`、`🔧 chore(config): ablation grid`、`✨ feat(rank-report): field ablation` |
+| 加分 | T04-04 效率（§5） | — | ⏳ | `✨ feat(rank-report): efficiency` |
+| 暫緩 | 檢查 7、T04-06、T04-07、T04-08（2026-12-19 縮小範圍） | — | 暫緩 | — |
 | 收尾 | 歸檔 `.done.T04-experiments.md` | — | ⏳ | `🚚 doc(plan)` |
 
 ## 1. T04-01 排序模型比較主表
@@ -78,8 +80,8 @@ idf 兩者相同（皆取自 contents，D-13），可排除。
 3. **H1、H3**：用 `explain()` 取 a 的 top-10 文件中各詞的 tf̃ 與飽和比 tf̃/(k1+tf̃)，統計接近 1（> 0.9）的比例；對照 b 各欄位的飽和比。
 4. **H2**：用 `explain()` 統計兩者 top-10 文件中每個 query 詞命中的欄位數，以及各欄位貢獻占比；依「命中欄位數」分組比較 ΔnDCG@10。
 5. **案例**：a 輸最多與贏最多的各 3 個 query，用 `explain()` 列出兩者 top-1／top-3 的分數拆解與 grade，人工寫成報告案例。
-6. **加分項的佐證**：T04-05 欄位消融（a、b 各移除一個欄位，看哪個欄位造成兩者差距）；T04-08 對 bm25f_a 做 k1 敏感度（驗證 H3，D-35）。
-7. **未標註文件抽樣（區分 E1／E2，盲判）**：分別從 bm25f_a 與 bm25f_b 每個 query 的 top-10 中、不在 qrels 的 (query, 文件) 配對裡，以固定 seed（`[output] seed`）各均勻抽 25 篇（同分順序依 `api.sort_key`）；兩組合併後以同一 seed 打亂順序，同一配對被兩組抽中時只列一次。清單 `output/eval/tables/rq3_unjudged_sample.csv`（與同內容的 `.md`）**不顯示來源 model**，欄位：`sample_id, qid, query, rank, docid, name, class, category, judgment`（`rank` 為該 model 中的名次，兩組皆有時取較前者）；`judgment` 留空，由人依 WANDS 的 Exact／Partial／Irrelevant 填寫。來源另存 `rq3_unjudged_sample_key.csv`（`sample_id, model, rank`，一個配對可有兩列），判斷完成後再合併統計兩組的相關比例。商品欄位取自 corpus。人工判斷只用來解讀 RQ3，不回寫 qrels、不進任何主表。
+6. **加分項的佐證**：T04-05 欄位消融（a、b 各移除一個欄位，看哪個欄位造成兩者差距）；T04-08 對 bm25f_a 做 k1 敏感度（驗證 H3，D-35；T04-08 暫緩）。
+7. **（暫緩）未標註文件抽樣（區分 E1／E2，盲判）**：分別從 bm25f_a 與 bm25f_b 每個 query 的 top-10 中、不在 qrels 的 (query, 文件) 配對裡，以固定 seed（`[output] seed`）各均勻抽 25 篇（同分順序依 `api.sort_key`）；兩組合併後以同一 seed 打亂順序，同一配對被兩組抽中時只列一次。清單 `output/eval/tables/rq3_unjudged_sample.csv`（與同內容的 `.md`）**不顯示來源 model**，欄位：`sample_id, qid, query, rank, docid, name, class, category, judgment`（`rank` 為該 model 中的名次，兩組皆有時取較前者）；`judgment` 留空，由人依 WANDS 的 Exact／Partial／Irrelevant 填寫。來源另存 `rq3_unjudged_sample_key.csv`（`sample_id, model, rank`，一個配對可有兩列），判斷完成後再合併統計兩組的相關比例。商品欄位取自 corpus。人工判斷只用來解讀 RQ3，不回寫 qrels、不進任何主表。
 
 **輸出**：`rank-report rq3` → `output/eval/tables/rq3_*.csv` + 案例 markdown（含項目 7 的抽樣清單）；結論寫入報告 RQ3 章節。
 
@@ -90,11 +92,13 @@ idf 兩者相同（皆取自 contents，D-13），可排除。
 | T04-03 | 網格執行器 `run --grid` | **先做** | `[[experiments]]` 每項可覆寫 model、欄位權重、k1、b、`analyze.stemming`；run 已存在且 meta 的 `analyzer_ver`、參數一致則跳過，`--force` 重跑；`qe ≠ none` 的項目在 B 的 runner（T05-04）提供前略過並提示 |
 | T04-04 | 效率 | **先做**（成本低） | `efficiency.csv`（`item,value,unit`）：索引大小、建索引時間、四個 model 的 query 延遲 p50/p95（480 query，暖機後計時）；硬體資訊（CPU 型號、RAM、Python 版本）依 D-06 寫在報告，不跨機器比較 |
 | T04-05 | 欄位消融 | **先做**（RQ3 直接需要） | a、b 各 5 個 run，`w_f = 0`，variant 如 `w02211`；idf 仍取自 contents（不變），表格同 T04-01 格式（baseline 為未消融的同模型） |
-| T04-06 | 5-fold CV | 視情況 | fold 依 D-16（隨機、seed 42、含 query 366）；先對權重網格算一次全部 480 query 的逐 query nDCG@10，再在訓練 fold 選參數，保留 fold 取分數；另表呈現。需先估網格大小與耗時再跑 |
-| T04-07 | Stemming 消融 | 視情況 | `stemming = false` 另建索引（新 `analyzer_ver`），variant `nostem`；四個 model 各一 run |
-| T04-08 | k1/b 敏感度 | 視情況 | bm25 的 k1 × b 小網格 + bm25f_a 的 k1 一維（D-35），標「敏感度分析」，不改主表 |
+| T04-06 | 5-fold CV | **暫緩** | fold 依 D-16（隨機、seed 42、含 query 366）；先對權重網格算一次全部 480 query 的逐 query nDCG@10，再在訓練 fold 選參數，保留 fold 取分數；另表呈現。需先估網格大小與耗時再跑 |
+| T04-07 | Stemming 消融 | **暫緩** | `stemming = false` 另建索引（新 `analyzer_ver`），variant `nostem`；四個 model 各一 run |
+| T04-08 | k1/b 敏感度 | **暫緩** | bm25 的 k1 × b 小網格 + bm25f_a 的 k1 一維（D-35），標「敏感度分析」，不改主表 |
 
 - **T04-03 落差**：(1) 單一 run 與網格共用 `produce_run()`；query 以該實驗的 analyzer 斷詞（等同 `search_text`，stemming 覆寫時才不同），WANDS 上與既有 run 逐位元組相同；(2) 跳過條件另加 queries 與索引 meta 的 sha256；`--only`、`--dry-run` 為額外選項；(3) `rank.test.py` 中「`--grid` 尚未實作 → 回傳 2」的斷言改為「不合法的 `--only` → 回傳 2」（規格變更，非放寬）。
+
+- **T04-05 落差**：輸出 `output/eval/tables/rank_ablation.{md,csv}`（格式同 `rank_models.csv`，尚未登記於 CONTRACTS §2）；每個 model × 指標一個 Holm family（m = 5）；消融清單由 `ablation_experiments()` 定義，測試確保 config 的 `[[experiments]]` 與它一致。
 
 ## 6. 不做／界線
 

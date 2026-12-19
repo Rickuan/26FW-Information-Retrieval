@@ -93,3 +93,65 @@ qe = "none"
 run_name = "wands__bm25f_b__none__w32211"
 model = "bm25f_b"
 qe = "none"
+
+# T04-05 欄位消融（敏感度分析）：每個 bm25f model 逐一把一個欄位權重設為 0；清單須與 rank_experiments.ablation_experiments() 一致
+
+[[experiments]]
+run_name = "wands__bm25f_a__none__w02211"
+model = "bm25f_a"
+qe = "none"
+field_weights = { name = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_a__none__w30211"
+model = "bm25f_a"
+qe = "none"
+field_weights = { class = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_a__none__w32011"
+model = "bm25f_a"
+qe = "none"
+field_weights = { category = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_a__none__w32201"
+model = "bm25f_a"
+qe = "none"
+field_weights = { description = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_a__none__w32210"
+model = "bm25f_a"
+qe = "none"
+field_weights = { features = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_b__none__w02211"
+model = "bm25f_b"
+qe = "none"
+field_weights = { name = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_b__none__w30211"
+model = "bm25f_b"
+qe = "none"
+field_weights = { class = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_b__none__w32011"
+model = "bm25f_b"
+qe = "none"
+field_weights = { category = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_b__none__w32201"
+model = "bm25f_b"
+qe = "none"
+field_weights = { description = 0 }
+
+[[experiments]]
+run_name = "wands__bm25f_b__none__w32210"
+model = "bm25f_b"
+qe = "none"
+field_weights = { features = 0 }

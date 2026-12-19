@@ -15,7 +15,12 @@ T04-02（plans/T04-experiments.md §2）：`rank-report registry` 以 `runs.regi
 `metrics.csv`（只讀），寫出 `[paths] experiments_report`（`docs/reports/experiments.md`）。`--fixture` 讀
 fixture 的 run，必須以 `--out` 指定輸出位置，不覆寫正式的登錄表。
 
-T04-03～T04-08 尚未實作。
+T04-05（plans/T04-experiments.md §5）：`rank-report ablation` 產生欄位消融表（**敏感度分析，不改主表**）。
+bm25f_a、bm25f_b 各逐一把一個欄位的權重設為 0（其餘維持 CONTRACTS §6 固定值），與同一 model 的完整版比較；
+指標與檢定同 T04-01（B 的工具；每個 model × 指標一個 Holm family，m = 5）。消融 run 由 `run --grid` 依
+`[[experiments]]` 產生；`ablation_experiments()` 是消融清單的唯一定義，config 的項目須與它一致（有測試）。
+
+T04-04、T04-06～T04-08 尚未實作。
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import runs as runs_mod
 
-HELP = "排序實驗報表：models（T04-01 模型比較主表 + 顯著性）／registry（T04-02 實驗登錄表）"
+HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）"
 
 Ranked = list[tuple[str, float]]
 TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
@@ -233,6 +238,123 @@ def fixture_runs(cfg: Any) -> tuple[dict[str, dict[str, Ranked]], dict[str, dict
     return results, qrels, [f"fixture，`analyzer_ver` {engine.analyzer_ver}"]
 
 
+# ---------- T04-05 欄位消融 ----------
+
+ABLATION_MODELS = ("bm25f_a", "bm25f_b")
+
+
+def full_run_name(dataset: str, model: str, weights: Mapping[str, float]) -> str:
+    return f"{dataset}__{model}__none__{runs_mod.default_variant(model, weights)}"
+
+
+def ablation_experiments(cfg: Any, dataset: str | None = None) -> list[dict[str, Any]]:
+    """消融清單（`[[experiments]]` 項目的形式）：每個 bm25f model × 每個欄位權重設為 0，其餘不變。"""
+    dataset = dataset or str(cfg.get("data", "dataset"))
+    weights = cfg.get("rank", "field_weights")
+    out = []
+    for model in ABLATION_MODELS:
+        for field in api.FIELDS:
+            name = full_run_name(dataset, model, {**weights, field: 0})
+            out.append({"run_name": name, "model": model, "qe": "none", "field_weights": {field: 0}})
+    return out
+
+
+def removed_field(exp: Mapping[str, Any]) -> str:
+    (field,) = [f for f, w in exp["field_weights"].items() if w == 0]
+    return field
+
+
+def ablation_table(
+    results_by_model: Mapping[str, Mapping[str, Mapping[str, Ranked]]],
+    full_runs: Mapping[str, str],
+    qrels: Mapping[str, Mapping[str, int]],
+    settings: Mapping[str, Any],
+    seed: int,
+) -> list[dict[str, Any]]:
+    """每個 model 以完整版為 baseline 呼叫 `model_table()`；回傳格式同 `rank_models.csv` 的列。"""
+    rows: list[dict[str, Any]] = []
+    for model in ABLATION_MODELS:
+        if model in results_by_model:
+            rows += model_table(results_by_model[model], qrels, full_runs[model], settings, seed)
+    return rows
+
+
+def format_ablation(rows: Sequence[Mapping[str, Any]], *, exps: Sequence[Mapping[str, Any]],
+                    full_runs: Mapping[str, str], settings: Mapping[str, Any], n_queries: int,
+                    base_weights: Mapping[str, float], notes: Sequence[str] = (), provisional: bool = False) -> str:
+    """消融表 Markdown：每個 model 一張表（完整版 + 移除各欄位），並列出 nDCG@10 下降最多的欄位。"""
+    map_metric = f"map@{int(settings['map_depth'])}"
+    removed = {e["run_name"]: removed_field(e) for e in exps}
+    by_run: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for r in rows:
+        by_run.setdefault(r["run_name"], {})[r["metric"]] = r
+
+    def tested(r: Mapping[str, Any]) -> list[str]:
+        if r["delta"] is None:
+            return [f"{r['value']:.4f}", "—", "—"]
+        return [f"{r['value']:.4f}", f"{r['delta']:+.4f}{'*' if r['is_sig'] else ''}", f"{r['adj_p']:.3g}"]
+
+    lines = ["# 欄位消融（敏感度分析）", "",
+             "> 敏感度分析：不改變主表（CONTRACTS §6 固定值）。每列把一個欄位的權重設為 0，其餘權重不變。", ""]
+    if provisional:
+        lines += ["> **暫定**：成員 B 的 `evaluate_run()` 尚未依 `api.sort_key` 處理同分文件（D-36），"
+                  "修正後以同一指令重跑。", ""]
+    head = ["移除欄位", "run", "nDCG@10", "Δ", "adj p", "Recall@100", "Δ", "adj p", "MAP", "Δ", "adj p",
+            "judged@10", "Δ judged@10"]
+    summary = []
+    for model in ABLATION_MODELS:
+        full = full_runs.get(model)
+        if full not in by_run:
+            continue
+        lines += [f"## {model}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+        names = [full] + [e["run_name"] for e in exps if e["model"] == model and e["run_name"] in by_run]
+        for name in names:
+            m = by_run[name]
+            j = m["judged@10"]
+            label = "（完整，baseline）" if name == full else removed[name]
+            cells = [label, f"`{name}`", *tested(m["ndcg@10"]), *tested(m["recall@100"]), *tested(m[map_metric]),
+                     f"{j['value']:.4f}", "—" if j["delta"] is None else f"{j['delta']:+.4f}"]
+            lines.append("| " + " | ".join(cells) + " |")
+        drops = [(by_run[n]["ndcg@10"]["delta"], removed[n]) for n in names[1:]]
+        if drops and min(drops)[0] < 0:
+            delta, field = min(drops)
+            summary.append(f"- {model}：移除 `{field}` 時 nDCG@10 下降最多（{delta:+.4f}）。")
+        elif drops:
+            summary.append(f"- {model}：移除任一欄位都沒有使 nDCG@10 下降。")
+        lines.append("")
+    lines += ["## 摘要", "", *summary, "",
+              f"- n = {n_queries} 個 query；baseline 為同一 model 的完整版（欄位權重 "
+              + "、".join(f"{f} {w:g}" for f, w in base_weights.items()) + "，CONTRACTS §6）。",
+              f"- 檢定：{settings['sig_test']}（配對）、α = {settings['alpha']}、多重比較校正 {settings['mtc_method']}，"
+              "每個 model × 每個指標一個 family（m = 5）；`*` 表示 adj p < α。judged@10 只描述、不檢定。",
+              "- idf 一律取自 contents（D-13），contents 仍包含被移除的欄位；消融只改變 tf 的加權。",
+              *[f"- {n}" for n in notes],
+              "- 由 `uv run python src/main.py rank-report ablation` 產生，勿手改。"]
+    return "\n".join(lines) + "\n"
+
+
+def fixture_ablation(cfg: Any) -> tuple[dict[str, dict[str, dict[str, Ranked]]], dict[str, str],
+                                         list[dict[str, Any]], dict[str, dict[str, int]]]:
+    """fixture：以正式引擎在記憶體中產生完整版與消融的結果（不寫檔）。"""
+    from qe_ir.data import read_queries
+
+    fx = cfg.path("paths", "fixtures_dir") / "processed"
+    queries = read_queries(fx / "queries.tsv")
+    cache = runs_mod.EngineCache(fx / "corpus.jsonl")
+    weights = cfg.get("rank", "field_weights")
+    exps = ablation_experiments(cfg, dataset="fixture")
+    full = {m: full_run_name("fixture", m, weights) for m in ABLATION_MODELS}
+    results: dict[str, dict[str, dict[str, Ranked]]] = {m: {} for m in ABLATION_MODELS}
+    engine, *_ = cache.get(cfg)
+    for m in ABLATION_MODELS:
+        results[m][full[m]] = runs_mod.search_queries(cfg, engine, m, queries)[0]
+    for e in exps:
+        ecfg = runs_mod.experiment_config(cfg, e)
+        engine, *_ = cache.get(ecfg)
+        results[e["model"]][e["run_name"]] = runs_mod.search_queries(ecfg, engine, e["model"], queries)[0]
+    return results, full, exps, ev.load_qrels_dict(fx / "qrels.tsv")
+
+
 # ---------- 子命令 ----------
 
 def add_arguments(parser) -> None:
@@ -242,6 +364,9 @@ def add_arguments(parser) -> None:
     p.add_argument("--runs", nargs="+", type=Path, default=None,
                    help="run 檔路徑（預設：[[experiments]] 中 qe = none 的項目）")
     p.add_argument("--baseline", default=None, help="baseline run 名稱（預設 {dataset}__bm25__none__base）")
+    p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p = sub.add_parser("ablation", help="T04-05：欄位消融表（敏感度分析）")
+    p.add_argument("--fixture", action="store_true", help="在 fixture 上以正式引擎即時產生（不需 run 檔）")
     p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
     p = sub.add_parser("registry", help="T04-02：實驗登錄表（run meta + metrics.csv）")
     p.add_argument("--fixture", action="store_true", help="讀 fixture 的 run（須搭配 --out，不覆寫正式登錄表）")
@@ -256,7 +381,46 @@ def run(args) -> int:
     cfg = load_config()
     if args.action == "registry":
         return _run_registry(cfg, args)
+    if args.action == "ablation":
+        return _run_ablation(cfg, args)
     return _run_models(cfg, args)
+
+
+def _run_ablation(cfg: Any, args) -> int:
+    settings = ev.eval_settings(cfg)
+    seed, depth = int(cfg.get("output", "seed")), int(cfg.get("output", "depth"))
+    try:
+        if args.fixture:
+            results, full, exps, qrels = fixture_ablation(cfg)
+            notes = [f"fixture，`analyzer_ver` {api.analyzer_ver()}"]
+        else:
+            dataset = str(cfg.get("data", "dataset"))
+            weights = cfg.get("rank", "field_weights")
+            exps = ablation_experiments(cfg)
+            full = {m: full_run_name(dataset, m, weights) for m in ABLATION_MODELS}
+            runs_dir = cfg.path("paths", "runs_dir")
+            results, notes = {}, []
+            for m in ABLATION_MODELS:
+                names = [full[m]] + [e["run_name"] for e in exps if e["model"] == m]
+                try:
+                    results[m], n = load_runs([runs_mod.run_path(runs_dir, x) for x in names], depth)
+                except FileNotFoundError as exc:
+                    raise FileNotFoundError(f"{exc}；消融 run 請以 `run --grid` 產生") from exc
+                notes += n
+            qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
+        rows = ablation_table(results, full, qrels, settings, seed)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report ablation：{exc}", file=sys.stderr)
+        return 2
+    out_dir = args.out_dir or Path(settings["eval_dir"]) / "tables"
+    csv_path = write_table_csv(out_dir / "rank_ablation.csv", rows)
+    md = format_ablation(rows, exps=exps, full_runs=full, settings=settings, n_queries=len(qrels),
+                         base_weights={f: cfg.get("rank", "field_weights")[f] for f in api.FIELDS}, notes=notes, provisional=not b_ties_follow_contract())
+    md_path = out_dir / "rank_ablation.md"
+    md_path.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {csv_path}、{md_path}")
+    return 0
 
 
 def _run_registry(cfg: Any, args) -> int:
