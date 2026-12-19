@@ -13,7 +13,7 @@
 | 0 | T04-01 前置：重跑 `verify pyserini`／`sanity`，D-15、D-34 新值寫入 DECISIONS | — | ✅ 未 commit | `📝 doc(decisions): recompute D-15 D-34` |
 | 1 | T04-01 `rank-report models`：四個 model 主表 + 顯著性 + judged@10（fixture 測試） | `evaluate.py` ✅ 已有 | ✅ 未 commit | `✨ feat(rank-report): model comparison table`、`🔧 chore(config): experiments grid` |
 | 1 | T04-01 WANDS 產表（**暫定版**，標註同分問題未修）| — | ✅ 2026-12-19 | 無 commit（產物不進版控） |
-| 1 | T04-02 `rank-report registry` → `docs/reports/experiments.md`（fixture 測試） | `eval --fixture` ✅ | ⏳ | `✨ feat(runs): experiment registry` |
+| 1 | T04-02 `rank-report registry` → `docs/reports/experiments.md`（fixture 測試） | `eval --fixture` ✅ | ✅ 未 commit | `🔧 chore(config): experiments_report path`、`✨ feat(runs): experiment registry`、`📝 doc(reports): experiments registry` |
 | 2 | RQ3 分析：BM25F-a vs BM25F-b（§4，含未標註文件抽樣） | T07-01 可選 | ⏳ | `✨ feat(rank-report): rq3 field analysis` |
 | 3 | B 修正同分排序後重跑（§3）；表格與登錄表轉正式 | **B 修正**（D-36） | ⏳ | `📝 doc(reports): regenerate experiments` |
 | 加分 | T04-03 網格 → T04-05 欄位消融 → T04-04 效率（先做）；T04-06／07／08（視情況） | T04-06 用 B 的 `evaluate_run` | ⏳ | 各 task 各自 PR |
@@ -39,8 +39,9 @@
 - **來源**：`output/runs/*.meta.json`（[CONTRACTS §2](../docs/specs/CONTRACTS.md#2-資料契約) 的 run meta）+ B 產出的 `output/eval/metrics.csv`（只讀）。
 - **每列一個 run**：run_name｜model｜qe｜variant｜created_at｜git commit（dirty 標 `+`）｜`analyzer_ver`｜關鍵參數（k1、b、欄位權重、λ；取自 meta `extra`／`config`）｜nDCG@10｜Recall@100｜MAP｜judged@10。
 - **警示欄**：缺 meta、`analyzer_ver` 與目前 `analyze()` 不符（失效）、git dirty、run 比 `metrics.csv` 新（指標過期）、`metrics.csv` 無此 run。
-- **輸出**：`docs/reports/experiments.md`（進版控，D-35；含「由指令產生，勿手改」標頭與產生時間）。指令：`uv run python src/main.py rank-report registry [--fixture]`。
+- **輸出**：`docs/reports/experiments.md`（進版控，D-35；含「由指令產生，勿手改」標頭；**不含產生時間**，輸入沒變時重新產生不會有 diff）。指令：`uv run python src/main.py rank-report registry [--fixture]`。
 - **測試**：暫存目錄中以 `eval --fixture --out-dir <tmp>` 產生真的 fixture `metrics.csv`（不需假檔、不動 `fixtures/`），再產生登錄表並檢查列數、欄位與警示。
+- **與計畫的落差**：(1) 輸出路徑不寫死，新增 `[paths] experiments_report`（並登記於 `config.py` 的 `SCHEMA`）；(2) `--fixture` 必須搭配 `--out`，避免覆寫正式登錄表；(3) 登錄表函式放 `runs.py`（CONTRACTS §1 的負責檔案），子命令放 `rank_experiments.py`；(4) 單元測試另用假 `metrics.csv` 涵蓋各種警示，端對端測試用 B 的 `eval --fixture`；(5) k1、b 只對 bm25 類列出（vsm 不使用）。
 
 ## 3. 已知問題：B 的 `evaluate_run` 沒有先依契約排序同分文件
 
@@ -77,7 +78,7 @@ idf 兩者相同（皆取自 contents，D-13），可排除。
 4. **H2**：用 `explain()` 統計兩者 top-10 文件中每個 query 詞命中的欄位數，以及各欄位貢獻占比；依「命中欄位數」分組比較 ΔnDCG@10。
 5. **案例**：a 輸最多與贏最多的各 3 個 query，用 `explain()` 列出兩者 top-1／top-3 的分數拆解與 grade，人工寫成報告案例。
 6. **加分項的佐證**：T04-05 欄位消融（a、b 各移除一個欄位，看哪個欄位造成兩者差距）；T04-08 對 bm25f_a 做 k1 敏感度（驗證 H3，D-35）。
-7. **未標註文件抽樣（區分 E1／E2）**：從 bm25f_a 每個 query 的 top-10 中、不在 qrels 的 (query, 文件) 配對裡，以固定 seed（`[output] seed`）均勻抽 25 篇（範圍 20～30）；同分順序依 `api.sort_key`。輸出 `output/eval/tables/rq3_unjudged_sample.csv`（與同內容的 `.md`），欄位：`qid, query, rank, docid, name, class, category, judgment`；`judgment` 留空，由人依 WANDS 的 Exact／Partial／Irrelevant 填寫。商品欄位取自 corpus，不需讀 description 全文。人工判斷結果只用來解讀 RQ3，不回寫 qrels、不進任何主表。
+7. **未標註文件抽樣（區分 E1／E2，盲判）**：分別從 bm25f_a 與 bm25f_b 每個 query 的 top-10 中、不在 qrels 的 (query, 文件) 配對裡，以固定 seed（`[output] seed`）各均勻抽 25 篇（同分順序依 `api.sort_key`）；兩組合併後以同一 seed 打亂順序，同一配對被兩組抽中時只列一次。清單 `output/eval/tables/rq3_unjudged_sample.csv`（與同內容的 `.md`）**不顯示來源 model**，欄位：`sample_id, qid, query, rank, docid, name, class, category, judgment`（`rank` 為該 model 中的名次，兩組皆有時取較前者）；`judgment` 留空，由人依 WANDS 的 Exact／Partial／Irrelevant 填寫。來源另存 `rq3_unjudged_sample_key.csv`（`sample_id, model, rank`，一個配對可有兩列），判斷完成後再合併統計兩組的相關比例。商品欄位取自 corpus。人工判斷只用來解讀 RQ3，不回寫 qrels、不進任何主表。
 
 **輸出**：`rank-report rq3` → `output/eval/tables/rq3_*.csv` + 案例 markdown（含項目 7 的抽樣清單）；結論寫入報告 RQ3 章節。
 

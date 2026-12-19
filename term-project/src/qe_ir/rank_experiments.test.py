@@ -134,6 +134,34 @@ class CommandTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "rank_models.csv").is_file())
             self.assertIn("nDCG@10", (Path(tmp) / "rank_models.md").read_text(encoding="utf-8"))
 
+    def test_registry_from_fixture_runs_and_b_metrics(self) -> None:
+        """T04-02 DoD：以 B 的 `eval --fixture` 產生真的 fixture metrics.csv，再產生登錄表。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            eval_args = argparse.Namespace(runs=None, qrels=None, baseline=None, out_dir=tmp, grade_map=None,
+                                           sig_test=None, mtc=None, condensed=False, bootstrap=False, fixture=True)
+            with mock.patch("qe_ir.config.get_config", return_value=test_config()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ev.run(eval_args), 0)
+            out = Path(tmp) / "experiments.md"
+            args = argparse.Namespace(action="registry", fixture=True, runs_dir=None,
+                                      metrics=Path(tmp) / "metrics.csv", out=out)
+            with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            md = out.read_text(encoding="utf-8")
+            metrics = runs_mod.read_metrics_csv(Path(tmp) / "metrics.csv")
+        self.assertIn("# 實驗登錄表", md)
+        for name in ("fixture__bm25__none__base", "fixture__bm25__rocchio__lam05"):
+            self.assertIn(f"`{name}`", md)
+            self.assertIn(f"{metrics[name]['ndcg@10']:.4f}", md)
+        self.assertNotIn("metrics.csv 無此 run", md)
+
+    def test_registry_fixture_requires_out(self) -> None:
+        args = argparse.Namespace(action="registry", fixture=True, runs_dir=None, metrics=None, out=None)
+        with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rx.run(args), 2)
+
     def test_bad_baseline_exit_code(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             args = argparse.Namespace(action="models", fixture=True, runs=None, baseline="x", out_dir=Path(tmp))

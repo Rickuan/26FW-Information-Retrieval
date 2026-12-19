@@ -11,7 +11,11 @@ T04-01（plans/T04-experiments.md §1、D-35）：`rank-report models` 產生排
 - 輸出 `{eval_dir}/tables/rank_models.csv`（CONTRACTS §2）與同內容的 `rank_models.md`。
 - 若 B 的 `evaluate_run()` 尚未依 `api.sort_key` 處理同分（D-36），表格標為「暫定」。
 
-T04-02～T04-08 尚未實作。
+T04-02（plans/T04-experiments.md §2）：`rank-report registry` 以 `runs.registry_rows()` 讀 run meta 與 B 的
+`metrics.csv`（只讀），寫出 `[paths] experiments_report`（`docs/reports/experiments.md`）。`--fixture` 讀
+fixture 的 run，必須以 `--out` 指定輸出位置，不覆寫正式的登錄表。
+
+T04-03～T04-08 尚未實作。
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import runs as runs_mod
 
-HELP = "排序實驗報表：models（T04-01 模型比較主表 + 顯著性）"
+HELP = "排序實驗報表：models（T04-01 模型比較主表 + 顯著性）／registry（T04-02 實驗登錄表）"
 
 Ranked = list[tuple[str, float]]
 TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
@@ -239,12 +243,47 @@ def add_arguments(parser) -> None:
                    help="run 檔路徑（預設：[[experiments]] 中 qe = none 的項目）")
     p.add_argument("--baseline", default=None, help="baseline run 名稱（預設 {dataset}__bm25__none__base）")
     p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p = sub.add_parser("registry", help="T04-02：實驗登錄表（run meta + metrics.csv）")
+    p.add_argument("--fixture", action="store_true", help="讀 fixture 的 run（須搭配 --out，不覆寫正式登錄表）")
+    p.add_argument("--runs-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
+    p.add_argument("--metrics", type=Path, default=None, help="B 的 metrics.csv（預設 [eval] eval_dir/metrics.csv）")
+    p.add_argument("--out", type=Path, default=None, help="輸出檔（預設 [paths] experiments_report）")
 
 
 def run(args) -> int:
     from qe_ir.config import load_config
 
     cfg = load_config()
+    if args.action == "registry":
+        return _run_registry(cfg, args)
+    return _run_models(cfg, args)
+
+
+def _run_registry(cfg: Any, args) -> int:
+    if args.fixture and args.out is None:
+        print("rank-report registry --fixture 必須以 --out 指定輸出檔（不覆寫正式登錄表）", file=sys.stderr)
+        return 2
+    runs_dir = args.runs_dir or (cfg.path("paths", "fixtures_dir") / "runs" if args.fixture
+                                 else cfg.path("paths", "runs_dir"))
+    metrics = args.metrics or Path(ev.eval_settings(cfg)["eval_dir"]) / "metrics.csv"
+    out = args.out or cfg.path("paths", "experiments_report")
+    current = api.analyzer_ver()
+    rows = runs_mod.registry_rows(runs_dir, metrics, current)
+    try:
+        source = metrics.resolve().relative_to(cfg.root).as_posix()
+    except ValueError:
+        source = metrics.as_posix()
+    if not metrics.is_file():
+        source += "（不存在）"
+    md = runs_mod.format_registry(rows, current_analyzer_ver=current, metrics_source=source)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {out}")
+    return 0
+
+
+def _run_models(cfg: Any, args) -> int:
     settings = ev.eval_settings(cfg)
     seed = int(cfg.get("output", "seed"))
     depth = int(cfg.get("output", "depth"))

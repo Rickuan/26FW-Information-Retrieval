@@ -67,6 +67,7 @@ disk_warn_gb = 5.0
 fixtures_dir = "fixtures"
 output_dir = "output"
 runs_dir = "output/runs"
+experiments_report = "docs/reports/experiments.md"   # T04-02 實驗登錄表（由 rank-report registry 產生）
 
 [output]
 depth = 1000

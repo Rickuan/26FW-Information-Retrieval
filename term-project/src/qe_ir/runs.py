@@ -8,6 +8,9 @@ Run 檔：`output/runs/{run_name}.trec`，每行 `qid Q0 docid rank score tag`�
 
 Run meta：`output/runs/{run_name}.meta.json`，欄位見 `META_KEYS`。
 
+實驗登錄表（T04-02）：`registry_rows()`、`format_registry()` 由 run meta 與成員 B 的 `metrics.csv`（只讀）
+產生 `docs/reports/experiments.md`；子命令為 `rank-report registry`（`rank_experiments.py`）。
+
 `run` 子命令：排序模型 run（T02-03）；`--grid` 讀 `[[experiments]]`（T04-03，尚未實作）。
 """
 
@@ -313,6 +316,127 @@ def read_meta(run_file: Path | str) -> dict[str, Any]:
     if errors:
         raise RunFormatError(f"{path} 不合格：" + "；".join(errors))
     return meta
+
+
+# ---------- 實驗登錄表（T04-02） ----------
+
+REGISTRY_METRICS = ("ndcg@10", "recall@100", "map", "judged@10")  # "map" 對應 metrics.csv 的 map@{depth}
+
+
+def read_metrics_csv(path: Path | str) -> dict[str, dict[str, float]]:
+    """讀成員 B 的 `metrics.csv`（`run_name,metric,value`，CONTRACTS §2）→ run → metric → value。"""
+    import csv
+
+    out: dict[str, dict[str, float]] = {}
+    with Path(path).open(encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            out.setdefault(row["run_name"], {})[row["metric"]] = float(row["value"])
+    return out
+
+
+def _registry_metric(metrics: Mapping[str, float], name: str) -> float | None:
+    if name == "map":
+        keys = sorted(k for k in metrics if k.startswith("map"))
+        return metrics[keys[0]] if keys else None
+    return metrics.get(name)
+
+
+def _params(meta: Mapping[str, Any]) -> str:
+    """關鍵參數的簡短字串：k1、b（bm25 類）、欄位權重（bm25f_*，依 api.FIELDS 順序）、λ（QE）。"""
+    extra = meta.get("extra", {})
+    rank_cfg = meta.get("config", {}).get("rank", {})
+    name_parts = str(meta.get("run_name", "")).split("__")
+    model = str(extra.get("model") or (name_parts[1] if len(name_parts) == 4 else ""))
+    k1, b = extra.get("k1", rank_cfg.get("k1")), extra.get("b", rank_cfg.get("b"))
+    parts = []
+    if model.startswith("bm25") and k1 is not None and b is not None:
+        parts.append(f"k1={k1:g} b={b:g}")
+    weights = extra.get("field_weights") or rank_cfg.get("field_weights")
+    if model.startswith("bm25f") and weights:
+        parts.append("w=" + "/".join(f"{weights[f]:g}" for f in api.FIELDS if f in weights))
+    if extra.get("lambda") is not None:
+        parts.append(f"λ={extra['lambda']:g}")
+    return " ".join(parts)
+
+
+def registry_rows(runs_dir: Path | str, metrics_csv: Path | str | None,
+                  current_analyzer_ver: str) -> list[dict[str, Any]]:
+    """`runs_dir` 中每個 run 一列：meta 摘要、`metrics.csv` 的指標與警示（只讀，不修改任何檔案）。
+
+    警示：缺 meta／meta 不合格、`analyzer_ver` 與目前不符（失效）、git dirty、metrics.csv 沒有此 run、
+    run 檔比 metrics.csv 新（指標過期）。
+    """
+    metrics_path = Path(metrics_csv) if metrics_csv is not None else None
+    metrics = read_metrics_csv(metrics_path) if metrics_path and metrics_path.is_file() else {}
+    metrics_mtime = metrics_path.stat().st_mtime if metrics_path and metrics_path.is_file() else None
+    rows = []
+    for run_file in sorted(Path(runs_dir).glob(f"*{RUN_SUFFIX}")):
+        name = run_file.name[: -len(RUN_SUFFIX)]
+        parts = name.split("__")
+        row: dict[str, Any] = {
+            "run_name": name, "model": parts[1] if len(parts) == 4 else "", "qe": parts[2] if len(parts) == 4 else "",
+            "variant": parts[3] if len(parts) == 4 else "", "created_at": "", "git": "", "analyzer_ver": "",
+            "params": "", "warnings": [],
+        }
+        try:
+            meta = read_meta(run_file)
+        except FileNotFoundError:
+            row["warnings"].append("缺 meta")
+            meta = None
+        except (ValueError, RunFormatError) as exc:
+            row["warnings"].append(f"meta 不合格（{exc}）")
+            meta = None
+        if meta is not None:
+            git = meta["git"]
+            row["created_at"] = meta["created_at"]
+            row["git"] = str(git.get("commit") or "?")[:7] + ("+" if git.get("dirty") else "")
+            row["analyzer_ver"] = meta["analyzer_ver"]
+            row["params"] = _params(meta)
+            if meta["analyzer_ver"] != current_analyzer_ver:
+                row["warnings"].append("analyzer_ver 失效")
+            if git.get("dirty"):
+                row["warnings"].append("git dirty")
+        run_metrics = metrics.get(name)
+        for m in REGISTRY_METRICS:
+            row[m] = _registry_metric(run_metrics, m) if run_metrics else None
+        if run_metrics is None:
+            row["warnings"].append("metrics.csv 無此 run")
+        elif metrics_mtime is not None and run_file.stat().st_mtime > metrics_mtime:
+            row["warnings"].append("指標過期（run 比 metrics.csv 新）")
+        rows.append(row)
+    return rows
+
+
+def format_registry(rows: Iterable[Mapping[str, Any]], *, current_analyzer_ver: str,
+                    metrics_source: str) -> str:
+    """`docs/reports/experiments.md` 的內容（由指令產生，勿手改）。
+
+    內容只取決於 run、meta 與 metrics.csv，不含產生時間：輸入沒變時重新產生不會有 diff。
+    """
+    rows = list(rows)
+    head = ["run", "model", "qe", "variant", "建立時間", "git", "analyzer_ver", "參數",
+            "nDCG@10", "Recall@100", "MAP", "judged@10", "警示"]
+    lines = [
+        "# 實驗登錄表",
+        "",
+        "> 由 `uv run python src/main.py rank-report registry` 產生，**勿手改**（T04-02）。",
+        f"> 目前 `analyzer_ver` `{current_analyzer_ver}`；指標來源 `{metrics_source}`。",
+        "> git 欄的 `+` 表示產生 run 時工作目錄有未 commit 的變更。",
+        "",
+        "| " + " | ".join(head) + " |",
+        "|" + "---|" * len(head),
+    ]
+    for r in rows:
+        vals = ["—" if r[m] is None else f"{r[m]:.4f}" for m in REGISTRY_METRICS]
+        cells = [f"`{r['run_name']}`", r["model"], r["qe"], r["variant"], r["created_at"], r["git"],
+                 f"`{r['analyzer_ver']}`" if r["analyzer_ver"] else "", r["params"], *vals,
+                 "；".join(r["warnings"]) or "—"]
+        lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
+    if not rows:
+        lines.append("| （沒有 run） |" + " |" * (len(head) - 1))
+    n_warn = sum(1 for r in rows if r["warnings"])
+    lines += ["", f"共 {len(rows)} 個 run，{n_warn} 個有警示。"]
+    return "\n".join(lines) + "\n"
 
 
 # ---------- `run` 子命令（T02-03） ----------

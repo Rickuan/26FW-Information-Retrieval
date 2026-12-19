@@ -190,5 +190,81 @@ class FixtureRunTest(unittest.TestCase):
                 self.assertEqual(runs.read_meta(f)["run_name"], f.name[: -len(".trec")])
 
 
+class RegistryTest(unittest.TestCase):
+    """T04-02：實驗登錄表（假 metrics.csv；真的 fixture metrics 見 rank_experiments.test.py）。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.runs_dir = self.dir / "runs"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run(self, name: str, *, meta: bool = True, ver: str = "v1", dirty: bool = False, extra=None) -> Path:
+        path = runs.write_run(runs.run_path(self.runs_dir, name), {"q1": [("d1", 1.0)]}, name, depth=10)
+        if meta:
+            runs.write_meta(path, runs.build_meta(
+                name, {"rank": {"k1": 1.2, "b": 0.75}}, 42, ver, [], git={"commit": "a" * 40, "dirty": dirty},
+                now=datetime(2026, 12, 19, tzinfo=timezone.utc), extra=extra))
+        return path
+
+    def _metrics(self, rows) -> Path:
+        path = self.dir / "metrics.csv"
+        path.write_text("run_name,metric,value\n" + "".join(f"{r},{m},{v}\n" for r, m, v in rows), encoding="utf-8")
+        return path
+
+    def test_rows_metrics_and_warnings(self) -> None:
+        ok = "w__bm25__none__base"
+        weights = {"name": 3, "class": 2, "category": 2, "description": 1, "features": 1}
+        self._run(ok)
+        self._run("w__bm25f_a__none__w32211", ver="old", dirty=True,
+                  extra={"model": "bm25f_a", "field_weights": weights})
+        self._run("w__bm25__rocchio__lam05", meta=False)
+        metrics = self._metrics([(ok, "ndcg@10", 0.7), (ok, "recall@100", 0.4), (ok, "map@1000", 0.5),
+                                 (ok, "judged@10", 0.8)])
+        stale = self._run("w__vsm__none__base")
+        import os
+        os.utime(metrics, (1_000_000, 1_000_000))  # metrics.csv 比 run 舊
+        rows = {r["run_name"]: r for r in runs.registry_rows(self.runs_dir, metrics, "v1")}
+
+        r = rows[ok]
+        self.assertEqual((r["ndcg@10"], r["recall@100"], r["map"], r["judged@10"]), (0.7, 0.4, 0.5, 0.8))
+        self.assertEqual((r["model"], r["qe"], r["variant"], r["git"]), ("bm25", "none", "base", "aaaaaaa"))
+        self.assertEqual(r["params"], "k1=1.2 b=0.75")
+        self.assertEqual(r["warnings"], ["指標過期（run 比 metrics.csv 新）"])
+
+        f = rows["w__bm25f_a__none__w32211"]
+        self.assertEqual(f["git"], "aaaaaaa+")
+        self.assertIn("w=3/2/2/1/1", f["params"])  # api.FIELDS 順序
+        self.assertEqual(f["warnings"], ["analyzer_ver 失效", "git dirty", "metrics.csv 無此 run"])
+        self.assertIn("缺 meta", rows["w__bm25__rocchio__lam05"]["warnings"])
+        self.assertIsNone(rows[stale.stem]["ndcg@10"])
+        self.assertEqual(rows[stale.stem]["params"], "")  # vsm 不用 k1、b
+
+    def test_missing_metrics_file(self) -> None:
+        self._run("w__bm25__none__base")
+        (row,) = runs.registry_rows(self.runs_dir, self.dir / "nope.csv", "v1")
+        self.assertEqual(row["warnings"], ["metrics.csv 無此 run"])
+
+    def test_lambda_param(self) -> None:
+        self._run("w__bm25__rocchio__lam05", extra={"model": "bm25", "lambda": 0.5})
+        (row,) = runs.registry_rows(self.runs_dir, None, "v1")
+        self.assertEqual(row["params"], "k1=1.2 b=0.75 λ=0.5")
+
+    def test_format(self) -> None:
+        self._run("w__bm25__none__base")
+        rows = runs.registry_rows(self.runs_dir, None, "v1")
+        md = runs.format_registry(rows, current_analyzer_ver="v1", metrics_source="m.csv")
+        self.assertEqual(md, runs.format_registry(rows, current_analyzer_ver="v1", metrics_source="m.csv"))
+        self.assertNotIn("產生時間", md)  # 輸入沒變時重新產生不會有 diff
+        self.assertIn("勿手改", md)
+        self.assertIn("| `w__bm25__none__base` | bm25 | none | base |", md)
+        self.assertIn("| — | — | — | — | metrics.csv 無此 run |", md)
+        self.assertIn("共 1 個 run，1 個有警示。", md)
+        self.assertIn("（沒有 run）", runs.format_registry([], current_analyzer_ver="v1",
+                                                         metrics_source="m.csv"))
+
+
 if __name__ == "__main__":
     unittest.main()
