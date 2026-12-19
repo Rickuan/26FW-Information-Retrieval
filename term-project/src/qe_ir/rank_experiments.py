@@ -1,4 +1,643 @@
 """`rank-report` 子命令：模型比較主表、效率、消融、5-fold CV、k1/b 敏感度。負責人：A。
 
-骨架（T00-01）：尚未實作。由 T04-01、T04-04～T04-08 實作；尚無 run()，main.py 會回報「尚未實作」。
+T04-01（plans/T04-experiments.md §1、D-35）：`rank-report models` 產生排序模型比較主表。
+
+- 指標與顯著性**一律呼叫成員 B 的 `evaluate.py`**：`evaluate_run()`（nDCG@10、Recall@100、MAP、judged@10）、
+  `evaluate_condensed()`（condensed-list 對照列）、`significance_test()`；設定由 `eval_settings()` 讀 `[eval]`。
+  本模組不另寫指標或檢定。
+- 在記憶體中計算，不寫 B 的 `metrics.csv`／`per_query.csv`／`summary.md`。
+- baseline 為 bm25；nDCG@10、Recall@100、MAP 各自一個 family（其餘 run 對 baseline）做多重比較校正；
+  judged@10 與 condensed nDCG@10 只描述、不檢定。
+- 輸出 `{eval_dir}/tables/rank_models.csv`（CONTRACTS §2）與同內容的 `rank_models.md`。
+- 若 B 的 `evaluate_run()` 尚未依 `api.sort_key` 處理同分（D-36），表格標為「暫定」。
+
+T04-02（plans/T04-experiments.md §2）：`rank-report registry` 以 `runs.registry_rows()` 讀 run meta 與 B 的
+`metrics.csv`（只讀），寫出 `[paths] experiments_report`（`docs/reports/experiments.md`）。`--fixture` 讀
+fixture 的 run，必須以 `--out` 指定輸出位置，不覆寫正式的登錄表。
+
+T04-05（plans/T04-experiments.md §5）：`rank-report ablation` 產生欄位消融表（**敏感度分析，不改主表**）。
+bm25f_a、bm25f_b 各逐一把一個欄位的權重設為 0（其餘維持 CONTRACTS §6 固定值），與同一 model 的完整版比較；
+指標與檢定同 T04-01（B 的工具；每個 model × 指標一個 Holm family，m = 5）。消融 run 由 `run --grid` 依
+`[[experiments]]` 產生；`ablation_experiments()` 是消融清單的唯一定義，config 的項目須與它一致（有測試）。
+
+T04-04（plans/T04-experiments.md §5、D-06）：`rank-report efficiency` 量測索引大小、建索引時間、四個 model 的
+query 延遲（p50／p95），寫出 `efficiency.csv`（`item,value,unit`，CONTRACTS §2；只放數值）與附機器規格的
+`tables/efficiency.md`。索引在記憶體中重建並存到暫存目錄，不動正式索引；延遲為暖機後重複數輪的逐 query 時間
+（含 `analyze()` 斷詞）。只在同一台機器上比較（D-06）。
+
+T04-06～T04-08 暫緩。
 """
+
+from __future__ import annotations
+
+import csv
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from qe_ir import api
+from qe_ir import evaluate as ev
+from qe_ir import runs as runs_mod
+
+HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）"
+
+Ranked = list[tuple[str, float]]
+TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
+CONDENSED = "ndcg@10_condensed"
+CSV_FIELDS = ("run_name", "metric", "value", "delta", "raw_p", "adj_p", "is_sig")
+MODEL_ORDER = {m: i for i, m in enumerate(("bm25", "vsm", "bm25f_a", "bm25f_b"))}
+
+
+# ---------- 計算 ----------
+
+def metric_names(map_depth: int) -> list[str]:
+    """表格的指標順序：三個檢定指標、judged@10、condensed nDCG@10。"""
+    return ["ndcg@10", "recall@100", f"map@{map_depth}", "judged@10", CONDENSED]
+
+
+def b_ties_follow_contract() -> bool:
+    """探測 B 的 `evaluate_run()` 是否依 `api.sort_key` 處理同分（D-36）。
+
+    兩篇文件分數只差 1e-9（四捨五入 6 位後同分），契約要求 docid "1" 排在 "2" 之前。
+    """
+    means, _ = ev.evaluate_run({"q": [("2", 1.0 + 1e-9), ("1", 1.0)]}, {"q": {"1": 1, "2": 0}})
+    return means["ndcg@10"] == 1.0
+
+
+def model_table(
+    results_by_run: Mapping[str, Mapping[str, Ranked]],
+    qrels: Mapping[str, Mapping[str, int]],
+    baseline: str,
+    settings: Mapping[str, Any],
+    seed: int,
+) -> list[dict[str, Any]]:
+    """回傳 CSV 列（CONTRACTS §2「排序模型比較表」）：每個 run × 每個指標一列。
+
+    `settings` 為 `evaluate.eval_settings()` 的結果。baseline 列的 delta、p 值、is_sig 為 None。
+    """
+    if baseline not in results_by_run:
+        raise ValueError(f"baseline {baseline!r} 不在 run 清單中")
+    map_depth = int(settings["map_depth"])
+    kw = {"binary_threshold": int(settings["binary_threshold"]), "map_depth": map_depth}
+    means: dict[str, dict[str, float]] = {}
+    per_query: dict[str, dict[str, dict[str, float]]] = {}
+    for name, res in results_by_run.items():
+        m, pq = ev.evaluate_run(res, qrels, **kw)
+        cm, _ = ev.evaluate_condensed(res, qrels, **kw)
+        means[name] = {**m, CONDENSED: cm["ndcg@10"]}
+        per_query[name] = pq
+
+    sig: dict[tuple[str, str], dict[str, Any]] = {}
+    targets = [r for r in results_by_run if r != baseline]
+    for short in TESTED_METRICS:
+        metric = f"map@{map_depth}" if short == "map" else short
+        if not targets:
+            break
+        rows = ev.significance_test(
+            per_query[baseline][metric],
+            {r: per_query[r][metric] for r in targets},
+            method=str(settings["sig_test"]),
+            mtc_method=str(settings["mtc_method"]),
+            alpha=float(settings["alpha"]),
+            seed=seed,
+        )
+        for row in rows:
+            sig[(row["run_name"], metric)] = row
+
+    out: list[dict[str, Any]] = []
+    for name in sort_runs(results_by_run):
+        for metric in metric_names(map_depth):
+            value = means[name][metric]
+            row: dict[str, Any] = {"run_name": name, "metric": metric, "value": value,
+                                   "delta": None, "raw_p": None, "adj_p": None, "is_sig": None}
+            if name != baseline:
+                row["delta"] = value - means[baseline][metric]
+                if (name, metric) in sig:
+                    s = sig[(name, metric)]
+                    row.update(raw_p=s["raw_p"], adj_p=s["adj_p"], is_sig=s["is_sig"])
+            out.append(row)
+    return out
+
+
+def sort_runs(names: Sequence[str] | Mapping[str, Any]) -> list[str]:
+    """依 bm25、vsm、bm25f_a、bm25f_b 的順序排列，其餘依名稱。"""
+    def key(name: str) -> tuple[int, str]:
+        parts = name.split("__")
+        model = parts[1] if len(parts) == 4 else ""
+        return MODEL_ORDER.get(model, len(MODEL_ORDER)), name
+    return sorted(names, key=key)
+
+
+# ---------- 輸出 ----------
+
+def _fmt(v: Any, spec: str) -> str:
+    return "" if v is None else format(v, spec)
+
+
+def write_table_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> Path:
+    """`run_name,metric,value,delta,raw_p,adj_p,is_sig`；數值 6 位小數，空值留空。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(CSV_FIELDS)
+        for r in rows:
+            sig = "" if r["is_sig"] is None else str(bool(r["is_sig"])).lower()
+            w.writerow([r["run_name"], r["metric"], _fmt(r["value"], ".6f"), _fmt(r["delta"], ".6f"),
+                        _fmt(r["raw_p"], ".6g"), _fmt(r["adj_p"], ".6g"), sig])
+    return path
+
+
+def format_markdown(rows: Sequence[Mapping[str, Any]], *, baseline: str, settings: Mapping[str, Any],
+                    n_queries: int, notes: Sequence[str] = (), provisional: bool = False) -> str:
+    """報告用的 Markdown：主表（三個檢定指標 + judged@10）與 condensed-list 對照列。"""
+    map_metric = f"map@{int(settings['map_depth'])}"
+    by_run: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for r in rows:
+        by_run.setdefault(r["run_name"], {})[r["metric"]] = r
+
+    def cell_tested(r: Mapping[str, Any]) -> list[str]:
+        if r["delta"] is None:
+            return [f"{r['value']:.4f}", "—", "—"]
+        star = "*" if r["is_sig"] else ""
+        return [f"{r['value']:.4f}", f"{r['delta']:+.4f}{star}", f"{r['adj_p']:.3g}"]
+
+    head = ["model", "run", "nDCG@10", "Δ", "adj p", "Recall@100", "Δ", "adj p",
+            "MAP", "Δ", "adj p", "judged@10", "Δ judged@10"]
+    lines = []
+    if provisional:
+        lines += ["> **暫定**：成員 B 的 `evaluate_run()` 尚未依 `api.sort_key` 處理同分文件（D-36），"
+                  "修正後以同一指令重跑。", ""]
+    lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for name in sort_runs(by_run):
+        m = by_run[name]
+        model = name.split("__")[1] if name.count("__") == 3 else name
+        j = m["judged@10"]
+        cells = [model + ("（baseline）" if name == baseline else ""), f"`{name}`",
+                 *cell_tested(m["ndcg@10"]), *cell_tested(m["recall@100"]), *cell_tested(m[map_metric]),
+                 f"{j['value']:.4f}", "—" if j["delta"] is None else f"{j['delta']:+.4f}"]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    lines += ["", "對照（condensed-list：移除未標註文件後重算，不檢定；結論以上表為準，偏差見附註）：", "",
+              "| model | condensed nDCG@10 | Δ |", "|---|---|---|"]
+    for name in sort_runs(by_run):
+        c = by_run[name][CONDENSED]
+        model = name.split("__")[1] if name.count("__") == 3 else name
+        lines.append(f"| {model} | {c['value']:.4f} | {'—' if c['delta'] is None else format(c['delta'], '+.4f')} |")
+
+    lines += ["", f"- n = {n_queries} 個 query（沒有結果或沒有相關文件的 query 以 0 計入）；baseline `{baseline}`。",
+              f"- 檢定：{settings['sig_test']}（配對）、α = {settings['alpha']}、多重比較校正 {settings['mtc_method']}，"
+              f"nDCG@10、Recall@100、MAP 各自一個 family；`*` 表示 adj p < α。judged@10 只描述、不檢定。",
+              f"- 分級 nDCG@10；Recall@100、MAP 以 grade ≥ {settings['binary_threshold']} 為相關；MAP 為 {map_metric}。",
+              "- 未標註文件視為不相關（CONTRACTS §9-4）；各 model 的 judged@10 不同，見上表。",
+              "- condensed-list 移除未標註文件後重算，本身會偏向未標註文件較多的系統；它與標準評估的差異"
+              "不能單獨歸因於標註池，只作對照。",
+              *[f"- {n}" for n in notes],
+              "- 由 `uv run python src/main.py rank-report models` 產生，勿手改。"]
+    return "\n".join(lines) + "\n"
+
+
+# ---------- 輸入 ----------
+
+def experiment_runs(cfg: Any) -> list[str]:
+    """`[[experiments]]` 中 `qe = "none"` 且 model 為四個排序模型之一的 run 名稱（依設定順序）。"""
+    out = []
+    for e in cfg.data.get("experiments") or []:
+        if e.get("qe") == "none" and e.get("model") in api.MODELS:
+            out.append(str(e["run_name"]))
+    return out
+
+
+def load_runs(paths: Sequence[Path], depth: int) -> tuple[dict[str, dict[str, Ranked]], list[str]]:
+    """讀 run 檔；回傳 (run 結果, 附註)，附註列出各 run 的 git commit 與 `analyzer_ver`（取自 meta）。"""
+    results, notes = {}, []
+    for p in paths:
+        if not p.is_file():
+            raise FileNotFoundError(f"找不到 run 檔 {p}；請先以 `run --model ...` 產生（見 README）")
+        results[p.stem] = runs_mod.read_run(p, depth=depth)
+        try:
+            meta = runs_mod.read_meta(p)
+        except (FileNotFoundError, ValueError, runs_mod.RunFormatError):
+            notes.append(f"`{p.stem}`：缺少 meta")
+            continue
+        git = meta.get("git", {})
+        dirty = "+dirty" if git.get("dirty") else ""
+        notes.append(f"`{p.stem}`：git {str(git.get('commit', '?'))[:7]}{dirty}、`analyzer_ver` {meta.get('analyzer_ver')}")
+    return results, notes
+
+
+def fixture_runs(cfg: Any) -> tuple[dict[str, dict[str, Ranked]], dict[str, dict[str, int]], list[str]]:
+    """fixture：以正式引擎在記憶體中建索引，四個 model 各產生一份結果（不寫檔）。"""
+    from qe_ir.data import read_queries
+
+    fx = cfg.path("paths", "fixtures_dir") / "processed"
+    engine = api.open_engine("index", corpus_path=fx / "corpus.jsonl", cfg=cfg)
+    queries = read_queries(fx / "queries.tsv")
+    depth = int(cfg.get("output", "depth"))
+    weights = cfg.get("rank", "field_weights")
+    results = {}
+    for model in api.MODELS:
+        name = f"fixture__{model}__none__{runs_mod.default_variant(model, weights)}"
+        results[name] = {q["qid"]: engine.search_text(q["query"], model, k=depth) for q in queries}
+    qrels = ev.load_qrels_dict(fx / "qrels.tsv")
+    return results, qrels, [f"fixture，`analyzer_ver` {engine.analyzer_ver}"]
+
+
+# ---------- T04-05 欄位消融 ----------
+
+ABLATION_MODELS = ("bm25f_a", "bm25f_b")
+
+
+def full_run_name(dataset: str, model: str, weights: Mapping[str, float]) -> str:
+    return f"{dataset}__{model}__none__{runs_mod.default_variant(model, weights)}"
+
+
+def ablation_experiments(cfg: Any, dataset: str | None = None) -> list[dict[str, Any]]:
+    """消融清單（`[[experiments]]` 項目的形式）：每個 bm25f model × 每個欄位權重設為 0，其餘不變。"""
+    dataset = dataset or str(cfg.get("data", "dataset"))
+    weights = cfg.get("rank", "field_weights")
+    out = []
+    for model in ABLATION_MODELS:
+        for field in api.FIELDS:
+            name = full_run_name(dataset, model, {**weights, field: 0})
+            out.append({"run_name": name, "model": model, "qe": "none", "field_weights": {field: 0}})
+    return out
+
+
+def removed_field(exp: Mapping[str, Any]) -> str:
+    (field,) = [f for f, w in exp["field_weights"].items() if w == 0]
+    return field
+
+
+def ablation_table(
+    results_by_model: Mapping[str, Mapping[str, Mapping[str, Ranked]]],
+    full_runs: Mapping[str, str],
+    qrels: Mapping[str, Mapping[str, int]],
+    settings: Mapping[str, Any],
+    seed: int,
+) -> list[dict[str, Any]]:
+    """每個 model 以完整版為 baseline 呼叫 `model_table()`；回傳格式同 `rank_models.csv` 的列。"""
+    rows: list[dict[str, Any]] = []
+    for model in ABLATION_MODELS:
+        if model in results_by_model:
+            rows += model_table(results_by_model[model], qrels, full_runs[model], settings, seed)
+    return rows
+
+
+def format_ablation(rows: Sequence[Mapping[str, Any]], *, exps: Sequence[Mapping[str, Any]],
+                    full_runs: Mapping[str, str], settings: Mapping[str, Any], n_queries: int,
+                    base_weights: Mapping[str, float], notes: Sequence[str] = (), provisional: bool = False) -> str:
+    """消融表 Markdown：每個 model 一張表（完整版 + 移除各欄位），並列出 nDCG@10 下降最多的欄位。"""
+    map_metric = f"map@{int(settings['map_depth'])}"
+    removed = {e["run_name"]: removed_field(e) for e in exps}
+    by_run: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for r in rows:
+        by_run.setdefault(r["run_name"], {})[r["metric"]] = r
+
+    def tested(r: Mapping[str, Any]) -> list[str]:
+        if r["delta"] is None:
+            return [f"{r['value']:.4f}", "—", "—"]
+        return [f"{r['value']:.4f}", f"{r['delta']:+.4f}{'*' if r['is_sig'] else ''}", f"{r['adj_p']:.3g}"]
+
+    lines = ["# 欄位消融（敏感度分析）", "",
+             "> 敏感度分析：不改變主表（CONTRACTS §6 固定值）。每列把一個欄位的權重設為 0，其餘權重不變。", ""]
+    if provisional:
+        lines += ["> **暫定**：成員 B 的 `evaluate_run()` 尚未依 `api.sort_key` 處理同分文件（D-36），"
+                  "修正後以同一指令重跑。", ""]
+    head = ["移除欄位", "run", "nDCG@10", "Δ", "adj p", "Recall@100", "Δ", "adj p", "MAP", "Δ", "adj p",
+            "judged@10", "Δ judged@10"]
+    summary = []
+    for model in ABLATION_MODELS:
+        full = full_runs.get(model)
+        if full not in by_run:
+            continue
+        lines += [f"## {model}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+        names = [full] + [e["run_name"] for e in exps if e["model"] == model and e["run_name"] in by_run]
+        for name in names:
+            m = by_run[name]
+            j = m["judged@10"]
+            label = "（完整，baseline）" if name == full else removed[name]
+            cells = [label, f"`{name}`", *tested(m["ndcg@10"]), *tested(m["recall@100"]), *tested(m[map_metric]),
+                     f"{j['value']:.4f}", "—" if j["delta"] is None else f"{j['delta']:+.4f}"]
+            lines.append("| " + " | ".join(cells) + " |")
+        drops = [(by_run[n]["ndcg@10"]["delta"], removed[n]) for n in names[1:]]
+        if drops and min(drops)[0] < 0:
+            delta, field = min(drops)
+            summary.append(f"- {model}：移除 `{field}` 時 nDCG@10 下降最多（{delta:+.4f}）。")
+        elif drops:
+            summary.append(f"- {model}：移除任一欄位都沒有使 nDCG@10 下降。")
+        lines.append("")
+    lines += ["## 摘要", "", *summary, "",
+              f"- n = {n_queries} 個 query；baseline 為同一 model 的完整版（欄位權重 "
+              + "、".join(f"{f} {w:g}" for f, w in base_weights.items()) + "，CONTRACTS §6）。",
+              f"- 檢定：{settings['sig_test']}（配對）、α = {settings['alpha']}、多重比較校正 {settings['mtc_method']}，"
+              "每個 model × 每個指標一個 family（m = 5）；`*` 表示 adj p < α。judged@10 只描述、不檢定。",
+              "- idf 一律取自 contents（D-13），contents 仍包含被移除的欄位；消融只改變 tf 的加權。",
+              *[f"- {n}" for n in notes],
+              "- 由 `uv run python src/main.py rank-report ablation` 產生，勿手改。"]
+    return "\n".join(lines) + "\n"
+
+
+def fixture_ablation(cfg: Any) -> tuple[dict[str, dict[str, dict[str, Ranked]]], dict[str, str],
+                                         list[dict[str, Any]], dict[str, dict[str, int]]]:
+    """fixture：以正式引擎在記憶體中產生完整版與消融的結果（不寫檔）。"""
+    from qe_ir.data import read_queries
+
+    fx = cfg.path("paths", "fixtures_dir") / "processed"
+    queries = read_queries(fx / "queries.tsv")
+    cache = runs_mod.EngineCache(fx / "corpus.jsonl")
+    weights = cfg.get("rank", "field_weights")
+    exps = ablation_experiments(cfg, dataset="fixture")
+    full = {m: full_run_name("fixture", m, weights) for m in ABLATION_MODELS}
+    results: dict[str, dict[str, dict[str, Ranked]]] = {m: {} for m in ABLATION_MODELS}
+    engine, *_ = cache.get(cfg)
+    for m in ABLATION_MODELS:
+        results[m][full[m]] = runs_mod.search_queries(cfg, engine, m, queries)[0]
+    for e in exps:
+        ecfg = runs_mod.experiment_config(cfg, e)
+        engine, *_ = cache.get(ecfg)
+        results[e["model"]][e["run_name"]] = runs_mod.search_queries(ecfg, engine, e["model"], queries)[0]
+    return results, full, exps, ev.load_qrels_dict(fx / "qrels.tsv")
+
+
+# ---------- T04-04 效率 ----------
+
+def machine_info() -> dict[str, Any]:
+    """D-06：CPU 型號、邏輯核心數、RAM、Python、作業系統、numpy 版本。"""
+    import os
+    import platform
+
+    import numpy as np
+
+    from qe_ir.env import total_ram_gb
+
+    cpu = platform.processor() or platform.machine()
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    ram = total_ram_gb()
+    return {"cpu": cpu, "cpu_logical_cores": os.cpu_count(), "ram_total_gib": None if ram is None else round(ram, 1),
+            "python": platform.python_version(), "os": platform.platform(), "numpy": np.__version__}
+
+
+def _pct(values: Sequence[float], q: float) -> float:
+    import numpy as np
+
+    return float(np.percentile(np.asarray(values), q))
+
+
+def measure_efficiency(cfg: Any, corpus: Path, queries_path: Path, repeats: int = 3,
+                       models: Sequence[str] = api.MODELS) -> list[tuple[str, float, str]]:
+    """回傳 efficiency.csv 的列 `(item, value, unit)`。
+
+    建索引：`build_from_corpus`（記憶體內）→ 存到暫存目錄（大小 = 引擎自己的檔案，不含 Pyserini）→ 重新載入。
+    延遲：每個 model 先暖機（impact 計算 + 一輪不計時），再計時 `repeats` 輪，p50／p95 取自全部逐 query 時間。
+    """
+    import resource
+    import tempfile
+    import time
+
+    from qe_ir.data import read_queries
+    from qe_ir.index import Index, _dir_size, build_from_corpus
+    from qe_ir.rank import RankEngine
+
+    if repeats < 1:
+        raise ValueError("repeats 必須 ≥ 1")
+    queries = read_queries(queries_path)
+    rows: list[tuple[str, float, str]] = []
+    t0 = time.perf_counter()
+    index = build_from_corpus(corpus, cfg)
+    t_build = time.perf_counter() - t0
+    peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # Linux：KiB
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "index"
+        t1 = time.perf_counter()
+        index.save(out)
+        t_save = time.perf_counter() - t1
+        size = _dir_size(out)
+        t2 = time.perf_counter()
+        loaded = Index.load(out, expect_analyzer_ver=index.analyzer_ver)
+        t_load = time.perf_counter() - t2
+    rows += [("num_docs", index.num_docs, "count"), ("vocab_size", len(index.vocab), "count"),
+             ("index_size", size / 2**20, "MiB"), ("index_build_time", t_build, "s"),
+             ("index_save_time", t_save, "s"), ("index_load_time", t_load, "s"),
+             ("build_peak_rss", peak_mib, "MiB")]
+    engine = RankEngine(loaded, cfg.get("rank", "k1"), cfg.get("rank", "b"), cfg.get("rank", "field_weights"))
+    rows += [("queries", len(queries), "count"), ("latency_repeats", repeats, "count")]
+    for model in models:
+        t3 = time.perf_counter()
+        engine.search({"__warmup__": 1.0}, model, k=1)
+        runs_mod.search_queries(cfg, engine, model, queries)  # 暖機一輪，不計時
+        warm = time.perf_counter() - t3
+        lat: list[float] = []
+        for _ in range(repeats):
+            lat += runs_mod.search_queries(cfg, engine, model, queries)[1]
+        ms = [x * 1000 for x in lat]
+        rows += [(f"query_latency_p50_{model}", _pct(ms, 50), "ms"), (f"query_latency_p95_{model}", _pct(ms, 95), "ms"),
+                 (f"query_latency_mean_{model}", sum(ms) / len(ms), "ms"), (f"warmup_time_{model}", warm, "s")]
+    info = machine_info()
+    rows += [("cpu_logical_cores", float(info["cpu_logical_cores"] or 0), "count")]
+    if info["ram_total_gib"] is not None:
+        rows.append(("ram_total", info["ram_total_gib"], "GiB"))
+    return [(item, float(value), unit) for item, value, unit in rows]
+
+
+def write_efficiency_csv(path: Path, rows: Sequence[tuple[str, float, str]]) -> Path:
+    """`item,value,unit`（CONTRACTS §2）；數值 6 位有效數字。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["item", "value", "unit"])
+        for item, value, unit in rows:
+            w.writerow([item, f"{value:.6g}", unit])
+    return path
+
+
+def format_efficiency(rows: Sequence[tuple[str, float, str]], info: Mapping[str, Any], *, dataset: str) -> str:
+    """報告用 Markdown：機器規格、索引、各 model 延遲。"""
+    v = {item: (value, unit) for item, value, unit in rows}
+    models = [m for m in api.MODELS if f"query_latency_p50_{m}" in v]
+    lines = [f"# 效率（{dataset}）", "",
+             "> 只在同一台機器上比較（D-06）。由 `uv run python src/main.py rank-report efficiency` 產生，勿手改。", "",
+             "## 機器", "",
+             f"- CPU：{info['cpu']}（{info['cpu_logical_cores']} 個邏輯核心）；僅 CPU",
+             f"- RAM：{info['ram_total_gib']} GiB",
+             f"- Python {info['python']}、numpy {info['numpy']}；{info['os']}", "",
+             "## 索引", "", "| 項目 | 值 |", "|---|---|",
+             f"| 文件數 | {v['num_docs'][0]:.0f} |", f"| 詞彙數 | {v['vocab_size'][0]:.0f} |",
+             f"| 索引大小（分欄位 + 串接 + forward，不含 Pyserini） | {v['index_size'][0]:.3f} MiB |",
+             f"| 建索引時間（記憶體內，含 `analyze()`） | {v['index_build_time'][0]:.2f} s |",
+             f"| 存檔 / 載入時間 | {v['index_save_time'][0]:.2f} s / {v['index_load_time'][0]:.2f} s |",
+             f"| 建索引後 RSS 峰值 | {v['build_peak_rss'][0]:.0f} MiB |", "",
+             f"## Query 延遲（{v['queries'][0]:.0f} 個 query × {v['latency_repeats'][0]:.0f} 輪，暖機後；含斷詞，top-1000）", "",
+             "| model | p50 (ms) | p95 (ms) | mean (ms) | 暖機 (s) |", "|---|---|---|---|---|"]
+    for m in models:
+        lines.append(f"| {m} | {v[f'query_latency_p50_{m}'][0]:.3f} | {v[f'query_latency_p95_{m}'][0]:.3f} | "
+                     f"{v[f'query_latency_mean_{m}'][0]:.3f} | {v[f'warmup_time_{m}'][0]:.2f} |")
+    lines += ["", "- 暖機含第一次查詢時預先計算各 model 的 impact 陣列，以及一輪不計時的查詢。",
+              "- 單次量測；時間會受機器負載影響。"]
+    return "\n".join(lines) + "\n"
+
+
+# ---------- 子命令 ----------
+
+def add_arguments(parser) -> None:
+    sub = parser.add_subparsers(dest="action", required=True)
+    p = sub.add_parser("models", help="T04-01：排序模型比較主表 + 顯著性 + judged@10")
+    p.add_argument("--fixture", action="store_true", help="在 fixture 上以正式引擎即時產生四個 model 的結果")
+    p.add_argument("--runs", nargs="+", type=Path, default=None,
+                   help="run 檔路徑（預設：[[experiments]] 中 qe = none 的項目）")
+    p.add_argument("--baseline", default=None, help="baseline run 名稱（預設 {dataset}__bm25__none__base）")
+    p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p = sub.add_parser("ablation", help="T04-05：欄位消融表（敏感度分析）")
+    p.add_argument("--fixture", action="store_true", help="在 fixture 上以正式引擎即時產生（不需 run 檔）")
+    p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p = sub.add_parser("efficiency", help="T04-04：索引大小、建索引時間、query 延遲 p50/p95")
+    p.add_argument("--fixture", action="store_true", help="在 fixture 上量測（須搭配 --out-dir，不覆寫正式結果）")
+    p.add_argument("--repeats", type=int, default=3, help="計時輪數（預設 3）")
+    p.add_argument("--out-dir", type=Path, default=None,
+                   help="輸出目錄（預設 [eval] eval_dir：efficiency.csv，tables/efficiency.md）")
+    p = sub.add_parser("registry", help="T04-02：實驗登錄表（run meta + metrics.csv）")
+    p.add_argument("--fixture", action="store_true", help="讀 fixture 的 run（須搭配 --out，不覆寫正式登錄表）")
+    p.add_argument("--runs-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
+    p.add_argument("--metrics", type=Path, default=None, help="B 的 metrics.csv（預設 [eval] eval_dir/metrics.csv）")
+    p.add_argument("--out", type=Path, default=None, help="輸出檔（預設 [paths] experiments_report）")
+
+
+def run(args) -> int:
+    from qe_ir.config import load_config
+
+    cfg = load_config()
+    if args.action == "registry":
+        return _run_registry(cfg, args)
+    if args.action == "ablation":
+        return _run_ablation(cfg, args)
+    if args.action == "efficiency":
+        return _run_efficiency(cfg, args)
+    return _run_models(cfg, args)
+
+
+def _run_ablation(cfg: Any, args) -> int:
+    settings = ev.eval_settings(cfg)
+    seed, depth = int(cfg.get("output", "seed")), int(cfg.get("output", "depth"))
+    try:
+        if args.fixture:
+            results, full, exps, qrels = fixture_ablation(cfg)
+            notes = [f"fixture，`analyzer_ver` {api.analyzer_ver()}"]
+        else:
+            dataset = str(cfg.get("data", "dataset"))
+            weights = cfg.get("rank", "field_weights")
+            exps = ablation_experiments(cfg)
+            full = {m: full_run_name(dataset, m, weights) for m in ABLATION_MODELS}
+            runs_dir = cfg.path("paths", "runs_dir")
+            results, notes = {}, []
+            for m in ABLATION_MODELS:
+                names = [full[m]] + [e["run_name"] for e in exps if e["model"] == m]
+                try:
+                    results[m], n = load_runs([runs_mod.run_path(runs_dir, x) for x in names], depth)
+                except FileNotFoundError as exc:
+                    raise FileNotFoundError(f"{exc}；消融 run 請以 `run --grid` 產生") from exc
+                notes += n
+            qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
+        rows = ablation_table(results, full, qrels, settings, seed)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report ablation：{exc}", file=sys.stderr)
+        return 2
+    out_dir = args.out_dir or Path(settings["eval_dir"]) / "tables"
+    csv_path = write_table_csv(out_dir / "rank_ablation.csv", rows)
+    md = format_ablation(rows, exps=exps, full_runs=full, settings=settings, n_queries=len(qrels),
+                         base_weights={f: cfg.get("rank", "field_weights")[f] for f in api.FIELDS}, notes=notes, provisional=not b_ties_follow_contract())
+    md_path = out_dir / "rank_ablation.md"
+    md_path.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {csv_path}、{md_path}")
+    return 0
+
+
+def _run_efficiency(cfg: Any, args) -> int:
+    if args.fixture and args.out_dir is None:
+        print("rank-report efficiency --fixture 必須以 --out-dir 指定輸出目錄（不覆寫正式結果）", file=sys.stderr)
+        return 2
+    if args.fixture:
+        base, dataset = cfg.path("paths", "fixtures_dir") / "processed", "fixture"
+    else:
+        base, dataset = cfg.path("data", "processed_dir"), str(cfg.get("data", "dataset"))
+    try:
+        rows = measure_efficiency(cfg, base / "corpus.jsonl", base / "queries.tsv", repeats=args.repeats)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report efficiency：{exc}", file=sys.stderr)
+        return 2
+    out_dir = args.out_dir or Path(ev.eval_settings(cfg)["eval_dir"])
+    csv_path = write_efficiency_csv(out_dir / "efficiency.csv", rows)
+    md = format_efficiency(rows, machine_info(), dataset=dataset)
+    md_path = out_dir / "tables" / "efficiency.md"
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {csv_path}、{md_path}")
+    return 0
+
+
+def _run_registry(cfg: Any, args) -> int:
+    if args.fixture and args.out is None:
+        print("rank-report registry --fixture 必須以 --out 指定輸出檔（不覆寫正式登錄表）", file=sys.stderr)
+        return 2
+    runs_dir = args.runs_dir or (cfg.path("paths", "fixtures_dir") / "runs" if args.fixture
+                                 else cfg.path("paths", "runs_dir"))
+    metrics = args.metrics or Path(ev.eval_settings(cfg)["eval_dir"]) / "metrics.csv"
+    out = args.out or cfg.path("paths", "experiments_report")
+    current = api.analyzer_ver()
+    rows = runs_mod.registry_rows(runs_dir, metrics, current)
+    try:
+        source = metrics.resolve().relative_to(cfg.root).as_posix()
+    except ValueError:
+        source = metrics.as_posix()
+    if not metrics.is_file():
+        source += "（不存在）"
+    md = runs_mod.format_registry(rows, current_analyzer_ver=current, metrics_source=source)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {out}")
+    return 0
+
+
+def _run_models(cfg: Any, args) -> int:
+    settings = ev.eval_settings(cfg)
+    seed = int(cfg.get("output", "seed"))
+    depth = int(cfg.get("output", "depth"))
+    try:
+        if args.fixture:
+            results, qrels, notes = fixture_runs(cfg)
+            baseline = args.baseline or "fixture__bm25__none__base"
+        else:
+            if args.runs:
+                paths = list(args.runs)
+            else:
+                runs_dir = cfg.path("paths", "runs_dir")
+                paths = [runs_mod.run_path(runs_dir, n) for n in experiment_runs(cfg)]
+            if not paths:
+                print("沒有要比較的 run：請在 [[experiments]] 加入 qe = \"none\" 的項目或使用 --runs", file=sys.stderr)
+                return 2
+            results, notes = load_runs(paths, depth)
+            qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
+            baseline = args.baseline or f"{cfg.get('data', 'dataset')}__bm25__none__base"
+        rows = model_table(results, qrels, baseline, settings, seed)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report models：{exc}", file=sys.stderr)
+        return 2
+
+    provisional = not b_ties_follow_contract()
+    out_dir = args.out_dir or Path(settings["eval_dir"]) / "tables"
+    csv_path = write_table_csv(out_dir / "rank_models.csv", rows)
+    md = format_markdown(rows, baseline=baseline, settings=settings, n_queries=len(qrels),
+                         notes=notes, provisional=provisional)
+    md_path = out_dir / "rank_models.md"
+    md_path.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {csv_path}、{md_path}")
+    return 0

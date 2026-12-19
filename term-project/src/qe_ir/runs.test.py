@@ -190,5 +190,179 @@ class FixtureRunTest(unittest.TestCase):
                 self.assertEqual(runs.read_meta(f)["run_name"], f.name[: -len(".trec")])
 
 
+class RegistryTest(unittest.TestCase):
+    """T04-02：實驗登錄表（假 metrics.csv；真的 fixture metrics 見 rank_experiments.test.py）。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.runs_dir = self.dir / "runs"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run(self, name: str, *, meta: bool = True, ver: str = "v1", dirty: bool = False, extra=None) -> Path:
+        path = runs.write_run(runs.run_path(self.runs_dir, name), {"q1": [("d1", 1.0)]}, name, depth=10)
+        if meta:
+            runs.write_meta(path, runs.build_meta(
+                name, {"rank": {"k1": 1.2, "b": 0.75}}, 42, ver, [], git={"commit": "a" * 40, "dirty": dirty},
+                now=datetime(2026, 12, 19, tzinfo=timezone.utc), extra=extra))
+        return path
+
+    def _metrics(self, rows) -> Path:
+        path = self.dir / "metrics.csv"
+        path.write_text("run_name,metric,value\n" + "".join(f"{r},{m},{v}\n" for r, m, v in rows), encoding="utf-8")
+        return path
+
+    def test_rows_metrics_and_warnings(self) -> None:
+        ok = "w__bm25__none__base"
+        weights = {"name": 3, "class": 2, "category": 2, "description": 1, "features": 1}
+        self._run(ok)
+        self._run("w__bm25f_a__none__w32211", ver="old", dirty=True,
+                  extra={"model": "bm25f_a", "field_weights": weights})
+        self._run("w__bm25__rocchio__lam05", meta=False)
+        metrics = self._metrics([(ok, "ndcg@10", 0.7), (ok, "recall@100", 0.4), (ok, "map@1000", 0.5),
+                                 (ok, "judged@10", 0.8)])
+        stale = self._run("w__vsm__none__base")
+        import os
+        os.utime(metrics, (1_000_000, 1_000_000))  # metrics.csv 比 run 舊
+        rows = {r["run_name"]: r for r in runs.registry_rows(self.runs_dir, metrics, "v1")}
+
+        r = rows[ok]
+        self.assertEqual((r["ndcg@10"], r["recall@100"], r["map"], r["judged@10"]), (0.7, 0.4, 0.5, 0.8))
+        self.assertEqual((r["model"], r["qe"], r["variant"], r["git"]), ("bm25", "none", "base", "aaaaaaa"))
+        self.assertEqual(r["params"], "k1=1.2 b=0.75")
+        self.assertEqual(r["warnings"], ["指標過期（run 比 metrics.csv 新）"])
+
+        f = rows["w__bm25f_a__none__w32211"]
+        self.assertEqual(f["git"], "aaaaaaa+")
+        self.assertIn("w=3/2/2/1/1", f["params"])  # api.FIELDS 順序
+        self.assertEqual(f["warnings"], ["analyzer_ver 失效", "git dirty", "metrics.csv 無此 run"])
+        self.assertIn("缺 meta", rows["w__bm25__rocchio__lam05"]["warnings"])
+        self.assertIsNone(rows[stale.stem]["ndcg@10"])
+        self.assertEqual(rows[stale.stem]["params"], "")  # vsm 不用 k1、b
+
+    def test_missing_metrics_file(self) -> None:
+        self._run("w__bm25__none__base")
+        (row,) = runs.registry_rows(self.runs_dir, self.dir / "nope.csv", "v1")
+        self.assertEqual(row["warnings"], ["metrics.csv 無此 run"])
+
+    def test_lambda_param(self) -> None:
+        self._run("w__bm25__rocchio__lam05", extra={"model": "bm25", "lambda": 0.5})
+        (row,) = runs.registry_rows(self.runs_dir, None, "v1")
+        self.assertEqual(row["params"], "k1=1.2 b=0.75 λ=0.5")
+
+    def test_format(self) -> None:
+        self._run("w__bm25__none__base")
+        rows = runs.registry_rows(self.runs_dir, None, "v1")
+        md = runs.format_registry(rows, current_analyzer_ver="v1", metrics_source="m.csv")
+        self.assertEqual(md, runs.format_registry(rows, current_analyzer_ver="v1", metrics_source="m.csv"))
+        self.assertNotIn("產生時間", md)  # 輸入沒變時重新產生不會有 diff
+        self.assertIn("勿手改", md)
+        self.assertIn("| `w__bm25__none__base` | bm25 | none | base |", md)
+        self.assertIn("| — | — | — | — | metrics.csv 無此 run |", md)
+        self.assertIn("共 1 個 run，1 個有警示。", md)
+        self.assertIn("（沒有 run）", runs.format_registry([], current_analyzer_ver="v1",
+                                                         metrics_source="m.csv"))
+
+
+class GridTest(unittest.TestCase):
+    """T04-03：`[[experiments]]` 網格（fixture corpus，記憶體內建索引）。"""
+
+    EXPS = [
+        {"run_name": "fixture__bm25__none__base", "model": "bm25", "qe": "none"},
+        {"run_name": "fixture__bm25f_a__none__w02211", "model": "bm25f_a", "qe": "none", "field_weights": {"name": 0}},
+        {"run_name": "fixture__bm25__none__k1x2", "model": "bm25", "qe": "none", "k1": 2.0},
+        {"run_name": "fixture__bm25__rocchio__lam05", "model": "bm25", "qe": "rocchio", "lambda": 0.5},
+    ]
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.out = Path(self._tmp.name)
+        self.corpus = fixture_path("processed", "corpus.jsonl")
+        self.queries = fixture_path("processed", "queries.tsv")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _cfg(self, exps):
+        from qe_ir.config import Config
+
+        base = test_config()
+        data = json.loads(json.dumps(base.data))
+        data["experiments"] = exps
+        return Config(data, base.root)
+
+    def _grid(self, exps=None, **kw):
+        return runs.run_grid(self._cfg(exps or self.EXPS), out_dir=self.out, queries_path=self.queries,
+                             corpus=self.corpus, log=lambda *_: None, **kw)
+
+    def test_runs_then_skips(self) -> None:
+        first = self._grid()
+        self.assertEqual(len(first["ran"]), 3)
+        self.assertEqual(first["deferred"], ["fixture__bm25__rocchio__lam05"])
+        mtimes = {p.name: p.stat().st_mtime_ns for p in self.out.glob("*.trec")}
+        second = self._grid()
+        self.assertEqual((second["ran"], len(second["skipped"])), ([], 3))
+        self.assertEqual(mtimes, {p.name: p.stat().st_mtime_ns for p in self.out.glob("*.trec")})  # 沒有重寫
+
+    def test_param_change_reruns_only_that_run(self) -> None:
+        self._grid()
+        exps = json.loads(json.dumps(self.EXPS))
+        exps[2]["k1"] = 1.5
+        done = self._grid(exps)
+        self.assertEqual(done["ran"], ["fixture__bm25__none__k1x2"])
+        self.assertEqual(runs.read_meta(self.out / "fixture__bm25__none__k1x2.trec")["extra"]["k1"], 1.5)
+
+    def test_force_and_dry_run(self) -> None:
+        dry = self._grid(dry_run=True)
+        self.assertEqual(len(dry["ran"]), 3)
+        self.assertEqual(list(self.out.glob("*.trec")), [])
+        self._grid()
+        self.assertEqual(len(self._grid(force=True)["ran"]), 3)
+        self.assertEqual(self._grid(only=["fixture__bm25__none__base"], force=True)["ran"],
+                         ["fixture__bm25__none__base"])
+
+    def test_overrides_are_applied(self) -> None:
+        from qe_ir.config import Config
+
+        self._grid()
+        meta = runs.read_meta(self.out / "fixture__bm25f_a__none__w02211.trec")
+        self.assertEqual(meta["extra"]["field_weights"]["name"], 0.0)
+        self.assertEqual(meta["extra"]["field_weights"]["class"], 2.0)  # 未列出的欄位沿用 config
+        self.assertEqual(meta["extra"]["grid"], {"field_weights": {"name": 0}})
+        # 與直接以覆寫後的設定開引擎、search_text 的結果相同
+        ecfg = runs.experiment_config(test_config(), self.EXPS[1])
+        engine = api.open_engine("index", corpus_path=self.corpus, cfg=ecfg)
+        got = runs.read_run(self.out / "fixture__bm25f_a__none__w02211.trec")
+        for q in load_queries():
+            want = runs.read_run(runs.write_run(self.out / "x" / "fixture__bm25f_a__none__chk.trec",
+                                                {q["qid"]: engine.search_text(q["query"], "bm25f_a")},
+                                                "fixture__bm25f_a__none__chk", 1000)).get(q["qid"], [])
+            self.assertEqual(got.get(q["qid"], []), want)
+        self.assertIsInstance(ecfg, Config)
+
+    def test_stemming_override_uses_its_own_analyzer(self) -> None:
+        exps = [{"run_name": "fixture__bm25__none__nostem", "model": "bm25", "qe": "none", "stemming": False}]
+        self._grid(exps)
+        meta = runs.read_meta(self.out / "fixture__bm25__none__nostem.trec")
+        self.assertNotEqual(meta["analyzer_ver"], api.analyzer_ver())
+        self.assertFalse(meta["config"]["analyze"]["stemming"])
+        self.assertEqual(self._grid(exps)["skipped"], ["fixture__bm25__none__nostem"])
+
+    def test_invalid_experiments(self) -> None:
+        bad = [
+            [{"run_name": "fixture__bm25__none__x", "model": "vsm", "qe": "none"}],          # model 與名稱不符
+            [{"run_name": "fixture__bm25__none__x", "model": "bm25", "qe": "none", "k3": 1}],  # 未知的鍵
+            [{"run_name": "fixture__bm25f_a__none__x", "model": "bm25f_a", "field_weights": {"title": 1}}],
+            [self.EXPS[0], self.EXPS[0]],                                                    # 重複
+        ]
+        for exps in bad:
+            with self.subTest(exps=exps), self.assertRaises(ValueError):
+                self._grid(exps)
+        with self.assertRaises(ValueError):
+            self._grid(only=["nope__bm25__none__x"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -168,6 +168,29 @@ class SanityTest(unittest.TestCase):
         self.assertEqual(per2["recall@100"]["q1"], 1.0)  # 門檻 2：只有 a 相關
         self.assertEqual(per2["map"]["q1"], 0.5)
 
+    def test_ties_follow_sort_key(self) -> None:
+        """D-36：交給 ranx 前依 `api.sort_key` 排序；ranx 自己的同分順序與契約不同。"""
+        qrels = {"near": {"1": 2}, "long": {"0": 1}}
+        docs = [str(i) for i in range(1000)]
+        res = {
+            # 分數只差 1e-9：四捨五入 6 位後同分 → docid 字串升冪，"1" 排第一
+            "near": [("2", 1.0 + 1e-9), ("1", 1.0)],
+            # 1000 篇完全同分 → "0" 排第一（ranx 的排序不穩定，不保留輸入順序）
+            "long": [(d, 1.0) for d in docs],
+        }
+        self.assertEqual(vf.ndcg10(res, qrels), {"near": 1.0, "long": 1.0})
+        _, per = vf.effectiveness(res, qrels, threshold=1)
+        self.assertEqual(per["ndcg@10"], {"near": 1.0, "long": 1.0})
+        self.assertEqual(per["map"], {"near": 1.0, "long": 1.0})
+
+    def test_ranx_run_ranks(self) -> None:
+        run = vf.ranx_run({"q": [("b", 1.0), ("a", 1.0), ("c", 2.0)], "e": []}, ["q", "e", "missing"])
+        self.assertEqual(list(run["q"]), ["c", "a", "b"])
+        self.assertGreater(run["q"]["c"], run["q"]["a"])
+        self.assertGreater(run["q"]["a"], run["q"]["b"])
+        self.assertEqual(run["e"], {})
+        self.assertEqual(run["missing"], {})
+
     def _cfg(self, tmp: str):
         from qe_ir.config import Config
 
