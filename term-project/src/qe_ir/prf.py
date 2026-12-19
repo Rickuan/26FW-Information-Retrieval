@@ -143,3 +143,104 @@ class RocchioExpander:
         if output_path is not None:
             write_expansions_jsonl(output_path, records)
         return records
+
+
+class RM3Expander:
+    """RM1/RM3 pseudo-relevance feedback expander (D-21).
+
+    Computes `P(w|R) = sum_{d in fb_docs} P(w|d) * P(d|q)` where `P(d|q)` is the
+    linearly normalized feedback BM25 score and `P(w|d)` is MLE (`tf / len(d)`).
+    Original-query interpolation is delegated to `qe.compose()` via `lambda_rm3`
+    (CONTRACTS §3).
+    """
+
+    def __init__(
+        self,
+        engine: Any,
+        *,
+        fb_docs: int = 10,
+        fb_terms: int = 20,
+        feedback_model: str = "bm25",
+    ) -> None:
+        if fb_docs < 1:
+            raise ValueError(f"fb_docs must be >= 1, got {fb_docs}")
+        if fb_terms < 1:
+            raise ValueError(f"fb_terms must be >= 1, got {fb_terms}")
+        self.engine = engine
+        self.fb_docs = int(fb_docs)
+        self.fb_terms = int(fb_terms)
+        self.feedback_model = feedback_model
+
+    @classmethod
+    def from_config(cls, engine: Any, cfg: Config) -> RM3Expander:
+        return cls(
+            engine,
+            fb_docs=int(cfg.get("qe", "rm3_fb_docs", 10)),
+            fb_terms=int(cfg.get("qe", "rm3_fb_terms", 20)),
+            feedback_model=str(cfg.get("qe", "feedback_model", "bm25")),
+        )
+
+    def expand(self, query: str) -> tuple[dict[str, float], dict[str, float]]:
+        """Return `(orig, expansion)` normalized distributions for `query`."""
+        orig = normalize_weights(Counter(api.analyze(query)))
+        if not orig:
+            return {}, {}
+
+        hits = [(docid, score) for docid, score in self.engine.search(orig, self.feedback_model, k=self.fb_docs) if score > 0]
+        if not hits:
+            return orig, {}
+
+        total_score = sum(score for _, score in hits)
+        if total_score <= 0.0:
+            return orig, {}
+
+        rm1: dict[str, float] = defaultdict(float)
+        for docid, score in hits:
+            p_d_q = score / total_score
+            vec = self.engine.doc_vector(docid, "contents")
+            doc_len = sum(tf for tf in vec.values() if tf > 0)
+            if doc_len <= 0:
+                continue
+            for term, tf in vec.items():
+                if tf > 0:
+                    rm1[term] += (float(tf) / doc_len) * p_d_q
+
+        expansion = normalize_weights(rm1, top_n=self.fb_terms)
+        return orig, expansion
+
+    def expand_batch(
+        self,
+        queries: Sequence[Mapping[str, str]],
+        output_path: Path | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Generate CONTRACTS §3 expansion records for a batch of queries."""
+        records: list[dict[str, Any]] = []
+        av = self.engine.analyzer_ver
+        params = {
+            "fb_docs": self.fb_docs,
+            "fb_terms": self.fb_terms,
+        }
+        ts = _utc_now_iso()
+        for row in queries:
+            qid = str(row["qid"])
+            query = str(row["query"])
+            orig, expansion = self.expand(query)
+            records.append(
+                {
+                    "qid": qid,
+                    "query": query,
+                    "method": "rm3",
+                    "orig": orig,
+                    "expansion": expansion,
+                    "raw": None,
+                    "meta": {
+                        "analyzer_ver": av,
+                        "params": params,
+                        "feedback_model": self.feedback_model,
+                        "ts": ts,
+                    },
+                }
+            )
+        if output_path is not None:
+            write_expansions_jsonl(output_path, records)
+        return records

@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from qe_ir import api
-from qe_ir.prf import RocchioExpander
+from qe_ir.prf import RM3Expander, RocchioExpander
 from qe_ir.testing import fixture_vocabulary, load_queries, reference_engine
 
 
@@ -87,6 +87,41 @@ class RocchioTest(unittest.TestCase):
             for line in lines:
                 rec = json.loads(line)
                 self.assertEqual(rec["method"], "rocchio")
+                self.assertIsNone(rec["raw"])
+                self.assertEqual(rec["meta"]["analyzer_ver"], api.analyzer_ver())
+                self.assertAlmostEqual(sum(rec["orig"].values()), 1.0, places=5)
+                self.assertAlmostEqual(sum(rec["expansion"].values()), 1.0, places=5)
+                self.assertTrue(set(rec["expansion"]).issubset(vocab))
+                self.assertLessEqual(len(rec["expansion"]), 6)
+
+
+class RM3Test(unittest.TestCase):
+    def test_hand_calculated_relevance_model(self) -> None:
+        engine = _TinyEngine()
+        # d1 score=3.0 -> P(d1|q)=0.75, len=3 (red:2/3, sofa:1/3)
+        # d2 score=1.0 -> P(d2|q)=0.25, len=2 (red:1/2, chair:1/2)
+        exp = RM3Expander(engine, fb_docs=2, fb_terms=10)
+        orig, dist = exp.expand("red sofa")
+        self.assertEqual(orig, {"red": 0.5, "sofa": 0.5})
+        self.assertAlmostEqual(dist["red"], 0.75 * (2 / 3) + 0.25 * (1 / 2), places=5)
+        self.assertAlmostEqual(dist["sofa"], 0.75 * (1 / 3), places=5)
+        self.assertAlmostEqual(dist["chair"], 0.25 * (1 / 2), places=5)
+        self.assertAlmostEqual(sum(dist.values()), 1.0, places=5)
+
+    def test_fixture_batch_outputs_contract_jsonl_in_vocab(self) -> None:
+        engine = reference_engine()
+        vocab = fixture_vocabulary()
+        queries = load_queries()
+        expander = RM3Expander(engine, fb_docs=3, fb_terms=6)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rm3__test.jsonl"
+            records = expander.expand_batch(queries, out)
+            self.assertEqual(len(records), len(queries))
+            lines = out.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), len(queries))
+            for line in lines:
+                rec = json.loads(line)
+                self.assertEqual(rec["method"], "rm3")
                 self.assertIsNone(rec["raw"])
                 self.assertEqual(rec["meta"]["analyzer_ver"], api.analyzer_ver())
                 self.assertAlmostEqual(sum(rec["orig"].values()), 1.0, places=5)
