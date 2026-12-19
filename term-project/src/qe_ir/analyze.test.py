@@ -230,5 +230,53 @@ class StopwordLoadingTest(unittest.TestCase):
                 an.load_stopwords(loader, download)
 
 
+class AnalyzerCacheTest(unittest.TestCase):
+    """analyzer 依實際設定快取；`analyze()` 不再深拷貝整份 config。"""
+
+    def test_same_settings_reuse_analyzer(self) -> None:
+        a = an.analyzer_for_settings({})
+        self.assertIs(a, an.analyzer_for_settings(dict(an.DEFAULT_SETTINGS)))  # {} 與明寫預設值相同
+        self.assertIs(a, an.analyzer_for_settings({"stemming": an.DEFAULT_SETTINGS["stemming"]}))
+        self.assertIs(an.analyzer_from_config(test_config()), an.analyzer_from_config(test_config()))
+
+    def test_different_settings_get_different_analyzer(self) -> None:
+        on = an.analyzer_for_settings({"stemming": True})
+        off = an.analyzer_for_settings({"stemming": False})
+        self.assertIsNot(on, off)
+        self.assertNotEqual(on.version, off.version)
+        self.assertEqual(off.analyze("chairs"), ["chairs"])
+        self.assertEqual(on.analyze("chairs"), ["chair"])
+        nounits = an.analyzer_for_settings({"units": False})
+        self.assertNotEqual(nounits.version, an.analyzer_for_settings({}).version)
+
+    def test_grid_stemming_override_gets_matching_analyzer(self) -> None:
+        from qe_ir import runs
+
+        ecfg = runs.experiment_config(test_config(), {"run_name": "fixture__bm25__none__nostem", "model": "bm25",
+                                                      "stemming": False})
+        self.assertIs(an.analyzer_from_config(ecfg), an.analyzer_for_settings({"stemming": False,
+                                                                                "stopwords": "nltk-english"}))
+        self.assertNotEqual(an.analyzer_from_config(ecfg).version, an.analyzer_from_config(test_config()).version)
+
+    def test_default_path_does_not_deepcopy_config(self) -> None:
+        from qe_ir import config as cm
+
+        want = an.analyzer_for_settings(cm.get_config().data.get("analyze", {}))
+        with mock.patch("qe_ir.config.get_config", side_effect=AssertionError("analyze() 不應呼叫 get_config()")), \
+                mock.patch("copy.deepcopy", side_effect=AssertionError("analyze() 不應深拷貝")):
+            self.assertIs(an.analyzer_from_config(), want)
+            self.assertEqual(an.analyze("Red Chairs"), want.analyze("Red Chairs"))
+            self.assertEqual(an.analyzer_ver(), want.version)
+
+    def test_mutating_config_copy_does_not_change_default_analyzer(self) -> None:
+        from qe_ir import config as cm
+
+        before = an.analyzer_ver()
+        cfg = cm.get_config()
+        cfg.data["analyze"]["stemming"] = not cfg.data["analyze"].get("stemming", True)
+        self.assertEqual(an.analyzer_ver(), before)
+        self.assertNotEqual(an.analyzer_from_config(cfg).version, before)  # 傳入的 cfg 才會生效
+
+
 if __name__ == "__main__":
     unittest.main()
