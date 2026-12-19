@@ -51,7 +51,7 @@ llm_demo_cache_dir = "output/cache/llm_demo"
 
 [llm]                                   # 成員 B 維護（T05）；D-17
 provider = "openai-compat"
-model = ""                              # 正式呼叫 API 前填入 Google AI Studio 確切 model id
+model = "gemini-3.5-flash-lite"
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
 temperature = 0.0
 max_budget_usd = 0.0
