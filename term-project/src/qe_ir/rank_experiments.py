@@ -20,7 +20,12 @@ bm25f_a、bm25f_b 各逐一把一個欄位的權重設為 0（其餘維持 CONTR
 指標與檢定同 T04-01（B 的工具；每個 model × 指標一個 Holm family，m = 5）。消融 run 由 `run --grid` 依
 `[[experiments]]` 產生；`ablation_experiments()` 是消融清單的唯一定義，config 的項目須與它一致（有測試）。
 
-T04-04、T04-06～T04-08 尚未實作。
+T04-04（plans/T04-experiments.md §5、D-06）：`rank-report efficiency` 量測索引大小、建索引時間、四個 model 的
+query 延遲（p50／p95），寫出 `efficiency.csv`（`item,value,unit`，CONTRACTS §2；只放數值）與附機器規格的
+`tables/efficiency.md`。索引在記憶體中重建並存到暫存目錄，不動正式索引；延遲為暖機後重複數輪的逐 query 時間
+（含 `analyze()` 斷詞）。只在同一台機器上比較（D-06）。
+
+T04-06～T04-08 暫緩。
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import runs as runs_mod
 
-HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）"
+HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）"
 
 Ranked = list[tuple[str, float]]
 TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
@@ -355,6 +360,129 @@ def fixture_ablation(cfg: Any) -> tuple[dict[str, dict[str, dict[str, Ranked]]],
     return results, full, exps, ev.load_qrels_dict(fx / "qrels.tsv")
 
 
+# ---------- T04-04 效率 ----------
+
+def machine_info() -> dict[str, Any]:
+    """D-06：CPU 型號、邏輯核心數、RAM、Python、作業系統、numpy 版本。"""
+    import os
+    import platform
+
+    import numpy as np
+
+    from qe_ir.env import total_ram_gb
+
+    cpu = platform.processor() or platform.machine()
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    ram = total_ram_gb()
+    return {"cpu": cpu, "cpu_logical_cores": os.cpu_count(), "ram_total_gib": None if ram is None else round(ram, 1),
+            "python": platform.python_version(), "os": platform.platform(), "numpy": np.__version__}
+
+
+def _pct(values: Sequence[float], q: float) -> float:
+    import numpy as np
+
+    return float(np.percentile(np.asarray(values), q))
+
+
+def measure_efficiency(cfg: Any, corpus: Path, queries_path: Path, repeats: int = 3,
+                       models: Sequence[str] = api.MODELS) -> list[tuple[str, float, str]]:
+    """回傳 efficiency.csv 的列 `(item, value, unit)`。
+
+    建索引：`build_from_corpus`（記憶體內）→ 存到暫存目錄（大小 = 引擎自己的檔案，不含 Pyserini）→ 重新載入。
+    延遲：每個 model 先暖機（impact 計算 + 一輪不計時），再計時 `repeats` 輪，p50／p95 取自全部逐 query 時間。
+    """
+    import resource
+    import tempfile
+    import time
+
+    from qe_ir.data import read_queries
+    from qe_ir.index import Index, _dir_size, build_from_corpus
+    from qe_ir.rank import RankEngine
+
+    if repeats < 1:
+        raise ValueError("repeats 必須 ≥ 1")
+    queries = read_queries(queries_path)
+    rows: list[tuple[str, float, str]] = []
+    t0 = time.perf_counter()
+    index = build_from_corpus(corpus, cfg)
+    t_build = time.perf_counter() - t0
+    peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # Linux：KiB
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "index"
+        t1 = time.perf_counter()
+        index.save(out)
+        t_save = time.perf_counter() - t1
+        size = _dir_size(out)
+        t2 = time.perf_counter()
+        loaded = Index.load(out, expect_analyzer_ver=index.analyzer_ver)
+        t_load = time.perf_counter() - t2
+    rows += [("num_docs", index.num_docs, "count"), ("vocab_size", len(index.vocab), "count"),
+             ("index_size", size / 2**20, "MiB"), ("index_build_time", t_build, "s"),
+             ("index_save_time", t_save, "s"), ("index_load_time", t_load, "s"),
+             ("build_peak_rss", peak_mib, "MiB")]
+    engine = RankEngine(loaded, cfg.get("rank", "k1"), cfg.get("rank", "b"), cfg.get("rank", "field_weights"))
+    rows += [("queries", len(queries), "count"), ("latency_repeats", repeats, "count")]
+    for model in models:
+        t3 = time.perf_counter()
+        engine.search({"__warmup__": 1.0}, model, k=1)
+        runs_mod.search_queries(cfg, engine, model, queries)  # 暖機一輪，不計時
+        warm = time.perf_counter() - t3
+        lat: list[float] = []
+        for _ in range(repeats):
+            lat += runs_mod.search_queries(cfg, engine, model, queries)[1]
+        ms = [x * 1000 for x in lat]
+        rows += [(f"query_latency_p50_{model}", _pct(ms, 50), "ms"), (f"query_latency_p95_{model}", _pct(ms, 95), "ms"),
+                 (f"query_latency_mean_{model}", sum(ms) / len(ms), "ms"), (f"warmup_time_{model}", warm, "s")]
+    info = machine_info()
+    rows += [("cpu_logical_cores", float(info["cpu_logical_cores"] or 0), "count")]
+    if info["ram_total_gib"] is not None:
+        rows.append(("ram_total", info["ram_total_gib"], "GiB"))
+    return [(item, float(value), unit) for item, value, unit in rows]
+
+
+def write_efficiency_csv(path: Path, rows: Sequence[tuple[str, float, str]]) -> Path:
+    """`item,value,unit`（CONTRACTS §2）；數值 6 位有效數字。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["item", "value", "unit"])
+        for item, value, unit in rows:
+            w.writerow([item, f"{value:.6g}", unit])
+    return path
+
+
+def format_efficiency(rows: Sequence[tuple[str, float, str]], info: Mapping[str, Any], *, dataset: str) -> str:
+    """報告用 Markdown：機器規格、索引、各 model 延遲。"""
+    v = {item: (value, unit) for item, value, unit in rows}
+    models = [m for m in api.MODELS if f"query_latency_p50_{m}" in v]
+    lines = [f"# 效率（{dataset}）", "",
+             "> 只在同一台機器上比較（D-06）。由 `uv run python src/main.py rank-report efficiency` 產生，勿手改。", "",
+             "## 機器", "",
+             f"- CPU：{info['cpu']}（{info['cpu_logical_cores']} 個邏輯核心）；僅 CPU",
+             f"- RAM：{info['ram_total_gib']} GiB",
+             f"- Python {info['python']}、numpy {info['numpy']}；{info['os']}", "",
+             "## 索引", "", "| 項目 | 值 |", "|---|---|",
+             f"| 文件數 | {v['num_docs'][0]:.0f} |", f"| 詞彙數 | {v['vocab_size'][0]:.0f} |",
+             f"| 索引大小（分欄位 + 串接 + forward，不含 Pyserini） | {v['index_size'][0]:.3f} MiB |",
+             f"| 建索引時間（記憶體內，含 `analyze()`） | {v['index_build_time'][0]:.2f} s |",
+             f"| 存檔 / 載入時間 | {v['index_save_time'][0]:.2f} s / {v['index_load_time'][0]:.2f} s |",
+             f"| 建索引後 RSS 峰值 | {v['build_peak_rss'][0]:.0f} MiB |", "",
+             f"## Query 延遲（{v['queries'][0]:.0f} 個 query × {v['latency_repeats'][0]:.0f} 輪，暖機後；含斷詞，top-1000）", "",
+             "| model | p50 (ms) | p95 (ms) | mean (ms) | 暖機 (s) |", "|---|---|---|---|---|"]
+    for m in models:
+        lines.append(f"| {m} | {v[f'query_latency_p50_{m}'][0]:.3f} | {v[f'query_latency_p95_{m}'][0]:.3f} | "
+                     f"{v[f'query_latency_mean_{m}'][0]:.3f} | {v[f'warmup_time_{m}'][0]:.2f} |")
+    lines += ["", "- 暖機含第一次查詢時預先計算各 model 的 impact 陣列，以及一輪不計時的查詢。",
+              "- 單次量測；時間會受機器負載影響。"]
+    return "\n".join(lines) + "\n"
+
+
 # ---------- 子命令 ----------
 
 def add_arguments(parser) -> None:
@@ -368,6 +496,11 @@ def add_arguments(parser) -> None:
     p = sub.add_parser("ablation", help="T04-05：欄位消融表（敏感度分析）")
     p.add_argument("--fixture", action="store_true", help="在 fixture 上以正式引擎即時產生（不需 run 檔）")
     p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p = sub.add_parser("efficiency", help="T04-04：索引大小、建索引時間、query 延遲 p50/p95")
+    p.add_argument("--fixture", action="store_true", help="在 fixture 上量測（須搭配 --out-dir，不覆寫正式結果）")
+    p.add_argument("--repeats", type=int, default=3, help="計時輪數（預設 3）")
+    p.add_argument("--out-dir", type=Path, default=None,
+                   help="輸出目錄（預設 [eval] eval_dir：efficiency.csv，tables/efficiency.md）")
     p = sub.add_parser("registry", help="T04-02：實驗登錄表（run meta + metrics.csv）")
     p.add_argument("--fixture", action="store_true", help="讀 fixture 的 run（須搭配 --out，不覆寫正式登錄表）")
     p.add_argument("--runs-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
@@ -383,6 +516,8 @@ def run(args) -> int:
         return _run_registry(cfg, args)
     if args.action == "ablation":
         return _run_ablation(cfg, args)
+    if args.action == "efficiency":
+        return _run_efficiency(cfg, args)
     return _run_models(cfg, args)
 
 
@@ -417,6 +552,30 @@ def _run_ablation(cfg: Any, args) -> int:
     md = format_ablation(rows, exps=exps, full_runs=full, settings=settings, n_queries=len(qrels),
                          base_weights={f: cfg.get("rank", "field_weights")[f] for f in api.FIELDS}, notes=notes, provisional=not b_ties_follow_contract())
     md_path = out_dir / "rank_ablation.md"
+    md_path.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {csv_path}、{md_path}")
+    return 0
+
+
+def _run_efficiency(cfg: Any, args) -> int:
+    if args.fixture and args.out_dir is None:
+        print("rank-report efficiency --fixture 必須以 --out-dir 指定輸出目錄（不覆寫正式結果）", file=sys.stderr)
+        return 2
+    if args.fixture:
+        base, dataset = cfg.path("paths", "fixtures_dir") / "processed", "fixture"
+    else:
+        base, dataset = cfg.path("data", "processed_dir"), str(cfg.get("data", "dataset"))
+    try:
+        rows = measure_efficiency(cfg, base / "corpus.jsonl", base / "queries.tsv", repeats=args.repeats)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report efficiency：{exc}", file=sys.stderr)
+        return 2
+    out_dir = args.out_dir or Path(ev.eval_settings(cfg)["eval_dir"])
+    csv_path = write_efficiency_csv(out_dir / "efficiency.csv", rows)
+    md = format_efficiency(rows, machine_info(), dataset=dataset)
+    md_path = out_dir / "tables" / "efficiency.md"
+    md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text(md, encoding="utf-8")
     print(md)
     print(f"已寫出 {csv_path}、{md_path}")

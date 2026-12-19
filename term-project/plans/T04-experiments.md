@@ -18,7 +18,7 @@
 | 3 | B 修正同分排序後重跑（§3）；表格與登錄表轉正式 | **B 修正**（D-36） | ⏳ | `📝 doc(reports): regenerate experiments` |
 | 加分 | T04-03 網格 `run --grid`（§5） | QE 項目待 T05-04 | ✅ 未 commit | `♻️ refactor(runs): produce_run`、`✨ feat(runs): experiment grid` |
 | 加分 | T04-05 欄位消融（§5）；WANDS 表已產生（暫定） | — | ✅ 未 commit | `♻️ refactor(runs): search_queries`、`🔧 chore(config): ablation grid`、`✨ feat(rank-report): field ablation` |
-| 加分 | T04-04 效率（§5） | — | ⏳ | `✨ feat(rank-report): efficiency` |
+| 加分 | T04-04 效率（§5）；WANDS 已量測 | — | ✅ 未 commit | `✨ feat(rank-report): efficiency` |
 | 暫緩 | 檢查 7、T04-06、T04-07、T04-08（2026-12-19 縮小範圍） | — | 暫緩 | — |
 | 收尾 | 歸檔 `.done.T04-experiments.md` | — | ⏳ | `🚚 doc(plan)` |
 
@@ -99,6 +99,8 @@ idf 兩者相同（皆取自 contents，D-13），可排除。
 - **T04-03 落差**：(1) 單一 run 與網格共用 `produce_run()`；query 以該實驗的 analyzer 斷詞（等同 `search_text`，stemming 覆寫時才不同），WANDS 上與既有 run 逐位元組相同；(2) 跳過條件另加 queries 與索引 meta 的 sha256；`--only`、`--dry-run` 為額外選項；(3) `rank.test.py` 中「`--grid` 尚未實作 → 回傳 2」的斷言改為「不合法的 `--only` → 回傳 2」（規格變更，非放寬）。
 
 - **T04-05 落差**：輸出 `output/eval/tables/rank_ablation.{md,csv}`（格式同 `rank_models.csv`，尚未登記於 CONTRACTS §2）；每個 model × 指標一個 Holm family（m = 5）；消融清單由 `ablation_experiments()` 定義，測試確保 config 的 `[[experiments]]` 與它一致。
+
+- **T04-04 落差**：`efficiency.csv` 只放數值（含延遲 mean、暖機時間、存檔／載入時間、RSS 峰值、核心數、RAM）；CPU 型號、Python、OS 等文字規格寫在 `tables/efficiency.md`；索引在記憶體重建並存到暫存目錄，不動正式索引；`--fixture` 須搭配 `--out-dir`。
 
 ## 6. 不做／界線
 

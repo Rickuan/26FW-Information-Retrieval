@@ -179,6 +179,62 @@ class AblationTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "rank_ablation.md").is_file())
 
 
+class EfficiencyTest(unittest.TestCase):
+    """T04-04：fixture 上可跑；efficiency.csv 符合 CONTRACTS §2（item,value,unit）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = test_config()
+        fx = cls.cfg.path("paths", "fixtures_dir") / "processed"
+        cls.rows = rx.measure_efficiency(cls.cfg, fx / "corpus.jsonl", fx / "queries.tsv", repeats=2)
+        cls.v = {item: (value, unit) for item, value, unit in cls.rows}
+
+    def test_items(self) -> None:
+        self.assertEqual(self.v["num_docs"], (10.0, "count"))
+        self.assertEqual(self.v["queries"], (4.0, "count"))
+        self.assertEqual(self.v["latency_repeats"], (2.0, "count"))
+        for item in ("index_size", "index_build_time", "index_load_time", "build_peak_rss"):
+            self.assertGreater(self.v[item][0], 0, item)
+        for m in api.MODELS:
+            p50, p95 = self.v[f"query_latency_p50_{m}"], self.v[f"query_latency_p95_{m}"]
+            self.assertEqual((p50[1], p95[1]), ("ms", "ms"))
+            self.assertGreater(p50[0], 0)
+            self.assertGreaterEqual(p95[0], p50[0])
+
+    def test_csv_and_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = rx.write_efficiency_csv(Path(tmp) / "efficiency.csv", self.rows)
+            with path.open(encoding="utf-8") as fh:
+                rows = list(csv.reader(fh))
+        self.assertEqual(rows[0], ["item", "value", "unit"])
+        self.assertEqual(len(rows), len(self.rows) + 1)
+        self.assertTrue(all(float(r[1]) >= 0 for r in rows[1:]))  # 只放數值
+        info = rx.machine_info()
+        self.assertLessEqual({"cpu", "cpu_logical_cores", "ram_total_gib", "python", "os", "numpy"}, set(info))
+        md = rx.format_efficiency(self.rows, info, dataset="fixture")
+        self.assertIn(info["python"], md)
+        for m in api.MODELS:
+            self.assertIn(f"| {m} |", md)
+
+    def test_invalid(self) -> None:
+        fx = self.cfg.path("paths", "fixtures_dir") / "processed"
+        with self.assertRaises(ValueError):
+            rx.measure_efficiency(self.cfg, fx / "corpus.jsonl", fx / "queries.tsv", repeats=0)
+        args = argparse.Namespace(action="efficiency", fixture=True, repeats=1, out_dir=None)
+        with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rx.run(args), 2)
+
+    def test_fixture_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(action="efficiency", fixture=True, repeats=1, out_dir=Path(tmp))
+            with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            self.assertTrue((Path(tmp) / "efficiency.csv").is_file())
+            self.assertTrue((Path(tmp) / "tables" / "efficiency.md").is_file())
+
+
 class InputTest(unittest.TestCase):
     def test_experiment_runs(self) -> None:
         cfg = mock.Mock(data={"experiments": [
