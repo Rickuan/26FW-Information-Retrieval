@@ -216,7 +216,9 @@ class RunCommandTest(unittest.TestCase):
         args = argparse.Namespace(model=None, variant=None, queries=None, corpus=None, out_dir=None, grid=False)
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(runs.run(args), 2)
-            self.assertEqual(runs.run(argparse.Namespace(**{**vars(args), "grid": True})), 2)
+            # T04-03 起 --grid 已實作：不合法的輸入（--only 指定不存在的 run）同樣回傳 2，且不會寫任何檔案
+            self.assertEqual(runs.run(argparse.Namespace(**{**vars(args), "grid": True,
+                                                            "only": ["nope__bm25__none__x"]})), 2)
 
 
 class ExplainTest(unittest.TestCase):

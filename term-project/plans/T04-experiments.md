@@ -16,7 +16,8 @@
 | 1 | T04-02 `rank-report registry` → `docs/reports/experiments.md`（fixture 測試） | `eval --fixture` ✅ | ✅ 未 commit | `🔧 chore(config): experiments_report path`、`✨ feat(runs): experiment registry`、`📝 doc(reports): experiments registry` |
 | 2 | RQ3 分析：BM25F-a vs BM25F-b（§4，含未標註文件抽樣） | T07-01 可選 | ⏳ | `✨ feat(rank-report): rq3 field analysis` |
 | 3 | B 修正同分排序後重跑（§3）；表格與登錄表轉正式 | **B 修正**（D-36） | ⏳ | `📝 doc(reports): regenerate experiments` |
-| 加分 | T04-03 網格 → T04-05 欄位消融 → T04-04 效率（先做）；T04-06／07／08（視情況） | T04-06 用 B 的 `evaluate_run` | ⏳ | 各 task 各自 PR |
+| 加分 | T04-03 網格 `run --grid`（§5） | QE 項目待 T05-04 | ✅ 未 commit | `♻️ refactor(runs): produce_run`、`✨ feat(runs): experiment grid` |
+| 加分 | T04-05 欄位消融 → T04-04 效率 → 檢查 7 → T04-06／07／08 | T04-06 用 B 的 `evaluate_run` | ⏳ | 各 task 各自 PR |
 | 收尾 | 歸檔 `.done.T04-experiments.md` | — | ⏳ | `🚚 doc(plan)` |
 
 ## 1. T04-01 排序模型比較主表
@@ -92,6 +93,8 @@ idf 兩者相同（皆取自 contents，D-13），可排除。
 | T04-06 | 5-fold CV | 視情況 | fold 依 D-16（隨機、seed 42、含 query 366）；先對權重網格算一次全部 480 query 的逐 query nDCG@10，再在訓練 fold 選參數，保留 fold 取分數；另表呈現。需先估網格大小與耗時再跑 |
 | T04-07 | Stemming 消融 | 視情況 | `stemming = false` 另建索引（新 `analyzer_ver`），variant `nostem`；四個 model 各一 run |
 | T04-08 | k1/b 敏感度 | 視情況 | bm25 的 k1 × b 小網格 + bm25f_a 的 k1 一維（D-35），標「敏感度分析」，不改主表 |
+
+- **T04-03 落差**：(1) 單一 run 與網格共用 `produce_run()`；query 以該實驗的 analyzer 斷詞（等同 `search_text`，stemming 覆寫時才不同），WANDS 上與既有 run 逐位元組相同；(2) 跳過條件另加 queries 與索引 meta 的 sha256；`--only`、`--dry-run` 為額外選項；(3) `rank.test.py` 中「`--grid` 尚未實作 → 回傳 2」的斷言改為「不合法的 `--only` → 回傳 2」（規格變更，非放寬）。
 
 ## 6. 不做／界線
 
