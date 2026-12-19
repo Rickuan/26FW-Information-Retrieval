@@ -8,13 +8,13 @@
 | 階段 | 項目 | 依賴 B | 狀態 | Commit 規劃 / hash |
 |---|---|---|---|---|
 | 0 | 定案 §7 待決事項；D-06、D-16、D-35、D-36 記入 DECISIONS；表格登記 CONTRACTS §2（PR 中告知 B） | 共同（契約） | 🚧 文件已改，待 commit | `📝 doc(decisions)`、`📝 doc(contracts)` |
-| 0 | T04-01 前置：`verify.py` fixture 同分案例測試（修正前失敗） | — | ⏳ | `🧪 test(verify): tie-order cases` |
-| 0 | T04-01 前置：`verify.py` 交給 ranx 前依 `api.sort_key` 排序（§3） | — | ⏳ | `🐛 fix(verify): sort ties by api.sort_key` |
-| 0 | T04-01 前置：重跑 `verify compare`／`sanity`，D-15、D-34 新值寫入 DECISIONS | — | ⏳ | `📝 doc(decisions): recompute D-15 D-34` |
-| 1 | T04-01 `rank-report models`：四個 model 主表 + 顯著性 + judged@10（fixture 測試） | `evaluate.py` ✅ 已有 | ⏳ | `✨ feat(rank-report): model comparison table` |
-| 1 | T04-01 WANDS 產表（**暫定版**，標註同分問題未修）| — | ⏳ | 無 commit（產物不進版控） |
+| 0 | T04-01 前置：`verify.py` fixture 同分案例測試（修正前失敗） | — | ✅ 未 commit | `🧪 test(verify): tie-order cases` |
+| 0 | T04-01 前置：`verify.py` 交給 ranx 前依 `api.sort_key` 排序（§3） | — | ✅ 未 commit | `🐛 fix(verify): sort ties by api.sort_key` |
+| 0 | T04-01 前置：重跑 `verify pyserini`／`sanity`，D-15、D-34 新值寫入 DECISIONS | — | ✅ 未 commit | `📝 doc(decisions): recompute D-15 D-34` |
+| 1 | T04-01 `rank-report models`：四個 model 主表 + 顯著性 + judged@10（fixture 測試） | `evaluate.py` ✅ 已有 | ✅ 未 commit | `✨ feat(rank-report): model comparison table`、`🔧 chore(config): experiments grid` |
+| 1 | T04-01 WANDS 產表（**暫定版**，標註同分問題未修）| — | ✅ 2026-12-19 | 無 commit（產物不進版控） |
 | 1 | T04-02 `rank-report registry` → `docs/reports/experiments.md`（fixture 測試） | `eval --fixture` ✅ | ⏳ | `✨ feat(runs): experiment registry` |
-| 2 | RQ3 分析：BM25F-a vs BM25F-b（§4） | T07-01 可選 | ⏳ | `✨ feat(rank-report): rq3 field analysis` |
+| 2 | RQ3 分析：BM25F-a vs BM25F-b（§4，含未標註文件抽樣） | T07-01 可選 | ⏳ | `✨ feat(rank-report): rq3 field analysis` |
 | 3 | B 修正同分排序後重跑（§3）；表格與登錄表轉正式 | **B 修正**（D-36） | ⏳ | `📝 doc(reports): regenerate experiments` |
 | 加分 | T04-03 網格 → T04-05 欄位消融 → T04-04 效率（先做）；T04-06／07／08（視情況） | T04-06 用 B 的 `evaluate_run` | ⏳ | 各 task 各自 PR |
 | 收尾 | 歸檔 `.done.T04-experiments.md` | — | ⏳ | `🚚 doc(plan)` |
@@ -27,10 +27,12 @@
 - **baseline = `wands__bm25__none__base`**；比較對象 vsm、bm25f_a、bm25f_b（每個指標一個 family，m = 3，Holm 校正）。
 - **欄位**：model｜nDCG@10｜Δ｜adj p｜Recall@100｜Δ｜adj p｜MAP｜Δ｜adj p｜judged@10｜Δ judged@10。顯著者加 `*`（adj p < α）。表下方自動附註：檢定方法、α、校正、n = 480（query 366 以 0 計入）、`analyzer_ver`、各 run 的 git commit。
 - B 的 `format_markdown_table()` 只檢定主指標，因此 A 對三個指標各呼叫一次 `significance_test()`；judged@10 只描述、不檢定（D-35）。
-- **judged@10 與未標註文件**：bm25 的 judged@10 為 0.81（D-34），top-10 約 19% 未標註且被當成不相關（CONTRACTS §9-4）。表下附註：某 model 的 judged@10 低於 bm25 時，其 nDCG@10 偏低可能部分來自未標註而非真的較差；condensed-list 的 nDCG@10（B 的 `evaluate_condensed()`，已實作）只放表下對照列，結論以標準評估為準（D-35）。
+- **judged@10 與未標註文件**：bm25 的 judged@10 為 0.81（D-34），top-10 約 19% 未標註且被當成不相關（CONTRACTS §9-4）。表下附註只陳述事實：未標註文件視為不相關、各 model 的 judged@10 不同；condensed-list 的 nDCG@10（B 的 `evaluate_condensed()`，已實作）只放表下對照列，並註明它本身偏向未標註文件較多的系統，結論以標準評估為準（D-35）。不在表中寫歸因結論。
 - **輸出**：`output/eval/tables/rank_models.md`（報告用）與 `rank_models.csv`（長格式 `run_name,metric,value,delta,raw_p,adj_p,is_sig`，供 T08-03 合成總表）。檔名與 CSV 格式以 [CONTRACTS §2](../docs/specs/CONTRACTS.md#2-資料契約)「排序模型比較表」為準。
 - **重生**：`uv run python src/main.py rank-report models [--fixture]`；run 清單由 `[[experiments]]` 中 `qe = "none"` 的項目決定（或 `--runs`）。
 - **測試**：fixture 上 4 個 run（stub 產生）跑通；檢查 Δ、adj p 與直接呼叫 `significance_test()` 一致、CSV 欄位、baseline 不在檢定列。
+
+- **與計畫的落差**：(1) 第 0 步建議先 commit 修正、再 commit 測試（AGENTS 禁止 commit 失敗的測試）；git 由使用者處理；(2) 另以一個 `🔧 chore(config)` commit 在 `[[experiments]]` 加入 vsm、bm25f_a、bm25f_b，讓預設 run 清單包含四個 model；(3) 「暫定」標註由 `b_ties_follow_contract()` 自動判斷：程式用一個同分案例測試 B 的 `evaluate_run()`，B 修正後重跑即自動移除標註，不需改程式。
 
 ## 2. T04-02 實驗登錄表
 
@@ -61,16 +63,23 @@
 
 idf 兩者相同（皆取自 contents，D-13），可排除。
 
+**T04-01 暫定結果的兩種解釋（目前無法區分）**：標準評估 b > a（nDCG@10 0.7569 vs 0.7389），condensed-list 翻轉為 a > b（0.8482 vs 0.8248）；judged@10 b 0.8902、a 0.8423。
+
+- **(E1) 標註池偏差**：a 的 top-10 未標註文件較多，其中有相關文件被當成不相關，標準評估低估 a。
+- **(E2) condensed-list 本身的偏差**：condensed-list 移除未標註文件後，其後的已標註文件往前遞補；未標註文件越多的系統遞補越多，condensed 分數因此偏向 a，翻轉可能只是這個偏差造成的。
+- 兩者對 a 的未標註文件的預測不同：E1 預期其中相當比例相關，E2 不需要它們相關。檢查項目 7 以人工判斷區分；在此之前報告只陳述兩種解釋，不下結論。
+
 **驗證分析**（數字只用既有 run 與 B 的逐 query 指標；不調參，掃描一律稱敏感度分析）
 
 1. **逐 query 比較（H0～H4 的總覽）**：a vs b 的 ΔnDCG@10 分布、贏/輸/平（ε = 0.01，D-27；B 的 T07-01 可用時改用它）、a 直接對 b 的配對檢定（B 的 `significance_test`，baseline 設為 bm25f_b；此比較不在主表 family 內，另列並註明）。
-2. **H0**：兩者逐 query 的 judged@10 差與 ΔnDCG@10 的關係；condensed-list 下差距是否縮小；§3 修正前後差距是否改變。
+2. **H0**：兩者逐 query 的 judged@10 差與 ΔnDCG@10 的關係；condensed-list 下差距的變化（只作描述，見上方 E1／E2）；§3 修正前後差距是否改變。
 3. **H1、H3**：用 `explain()` 取 a 的 top-10 文件中各詞的 tf̃ 與飽和比 tf̃/(k1+tf̃)，統計接近 1（> 0.9）的比例；對照 b 各欄位的飽和比。
 4. **H2**：用 `explain()` 統計兩者 top-10 文件中每個 query 詞命中的欄位數，以及各欄位貢獻占比；依「命中欄位數」分組比較 ΔnDCG@10。
 5. **案例**：a 輸最多與贏最多的各 3 個 query，用 `explain()` 列出兩者 top-1／top-3 的分數拆解與 grade，人工寫成報告案例。
 6. **加分項的佐證**：T04-05 欄位消融（a、b 各移除一個欄位，看哪個欄位造成兩者差距）；T04-08 對 bm25f_a 做 k1 敏感度（驗證 H3，D-35）。
+7. **未標註文件抽樣（區分 E1／E2）**：從 bm25f_a 每個 query 的 top-10 中、不在 qrels 的 (query, 文件) 配對裡，以固定 seed（`[output] seed`）均勻抽 25 篇（範圍 20～30）；同分順序依 `api.sort_key`。輸出 `output/eval/tables/rq3_unjudged_sample.csv`（與同內容的 `.md`），欄位：`qid, query, rank, docid, name, class, category, judgment`；`judgment` 留空，由人依 WANDS 的 Exact／Partial／Irrelevant 填寫。商品欄位取自 corpus，不需讀 description 全文。人工判斷結果只用來解讀 RQ3，不回寫 qrels、不進任何主表。
 
-**輸出**：`rank-report rq3` → `output/eval/tables/rq3_*.csv` + 案例 markdown；結論寫入報告 RQ3 章節。
+**輸出**：`rank-report rq3` → `output/eval/tables/rq3_*.csv` + 案例 markdown（含項目 7 的抽樣清單）；結論寫入報告 RQ3 章節。
 
 ## 5. 加分（依 TASKS_A 順序）
 

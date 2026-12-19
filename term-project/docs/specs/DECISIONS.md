@@ -42,7 +42,7 @@
 | D-33 | API.md 新增 `open_engine("index")` | 只新增 kind，簽名不變；`corpus_path` 為 None 時載入磁碟索引，有給時在記憶體中建索引 | ✅ | T02-03 |
 | D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
 | D-35 | T04 排序實驗的呈現方式 | 主表檢定 nDCG@10、Recall@100、MAP（各一個 Holm family），judged@10 不檢定；condensed-list 只作表下對照列；表格產物登記於 [CONTRACTS §2](CONTRACTS.md#2-資料契約)；`docs/reports/experiments.md` 進版控（見決策紀錄 2026-12-19） | ✅ | T04-01、T04-02、T04-08 |
-| D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ⏳ 修正中 | T04-01、T06-02 |
+| D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ⏳ A 端（`verify.py`）已修正並重算 D-15、D-34；B 端（`evaluate.py`）待修 | T04-01、T06-02 |
 
 ## 決策紀錄
 
@@ -92,3 +92,4 @@
 | 2026-12-19 | D-16 | 5-fold CV 隨機切分，seed 取 `[output] seed`（42）；query 366（無相關文件）照常分配到 fold | 480 個 query 無天然分組；固定 seed 可重現；排除 query 366 會讓 CV 與主表的 query 集合不同 |
 | 2026-12-19 | D-35 | (1) T04-01 主表 baseline 為 bm25；nDCG@10、Recall@100、MAP 各以 B 的 `significance_test()` 檢定（ttest、α = 0.05、Holm，每個指標一個 family，m = 3），judged@10 只描述；(2) condensed-list nDCG@10（B 的 `evaluate_condensed()`）只放表下對照列，結論以標準評估為準；(3) `rank_models.{md,csv}` 登記於 CONTRACTS §2；(4) `docs/reports/experiments.md`（T04-02）進版控，fixture 版只在測試暫存目錄產生；根目錄 AGENTS §7.2 只規範 `output/`，不需例外；(5) T04-08 的 k1 敏感度擴及 bm25f_a（只加 k1 一維） | (1) RQ3 需要三個指標的結論，B 的 `format_markdown_table()` 只檢定主指標；(2) 避免讀者把 condensed 當主指標；(3) T08-03 會讀這份表；(5) 驗證「k1 未針對 BM25F-a 調整」的假設（plans/T04-experiments.md §4 H3） |
 | 2026-12-19 | D-36 | ranx 依分數重排、同分順序不依契約：B 的 `evaluate_run()` 與 A 的 `verify.py`（`effectiveness()`、`ndcg10()`）都直接把分數交給 ranx；`judged_at_k()` 以原始 float 排序，與 `api.sort_key`（四捨五入 6 位）不同。修法：交給 ranx 前一律先依 `api.sort_key` 排序（以名次換算的遞減分數傳入），全系統只有一套同分規則。A 的部分在 T04-01 修正（第 0 步）並重算 D-15、D-34；B 的部分由成員 A 於 PR 建議 B 採用相同作法 | WANDS 同分多（top-100 同分比例 0.119，D-15），會影響 nDCG@10、MAP；同一份 run 在不同模組評估應得到相同數字 |
+| 2026-12-19 | D-15、D-34 | （D-36 修正後重算，`analyzer_ver` a2-e6fa669f1b33）`verify.py` 交給 ranx 前改依 `api.sort_key` 排序並以名次分數傳入。**D-15**：重疊率與 τ 不受影響（本來就先以 `api.sort_key` 重排）；nDCG@10 我方 0.709166 → 0.709162、Pyserini 0.708625 → 0.708539、Δ +0.00054 → +0.00062，**四項仍皆達到門檻**。**D-34**：我方 nDCG@10 0.7092（同上）、Recall@100 0.3797、MAP 0.5740、judged@10 0.8098 皆不變（四捨五入 4 位）；Pyserini nDCG@10 0.7086 → 0.7085、Recall@100 0.3792 → 0.3791、MAP 0.5734 不變；oracle、隨機 run 不變；仍 **0 個 FAIL**，query 424 仍為唯一相差 > 0.1 的 query（+0.104）。結論不變，baseline 仍可作為比較基準 | 同分只影響極少數位於截斷邊界的文件；Pyserini 受影響較多是因為其同分比例高（top-100 0.395 vs 我方 0.119）。實驗：ranx 對長串同分文件的排序不穩定（1000 篇同分時不保留輸入順序），且只差 6 位小數以下的分數依原始 float 排序，與契約不符 |

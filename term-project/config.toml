@@ -77,3 +77,18 @@ seed = 42
 run_name = "wands__bm25__none__base"
 model = "bm25"
 qe = "none"
+
+[[experiments]]
+run_name = "wands__vsm__none__base"
+model = "vsm"
+qe = "none"
+
+[[experiments]]
+run_name = "wands__bm25f_a__none__w32211"
+model = "bm25f_a"
+qe = "none"
+
+[[experiments]]
+run_name = "wands__bm25f_b__none__w32211"
+model = "bm25f_b"
+qe = "none"

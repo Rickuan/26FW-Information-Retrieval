@@ -1,0 +1,146 @@
+"""`qe_ir/rank_experiments.py` 測試（T04-01）：只用 fixture。"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from qe_ir import evaluate as ev
+from qe_ir import rank_experiments as rx
+from qe_ir import runs as runs_mod
+from qe_ir.testing import test_config
+
+BASE = "fixture__bm25__none__base"
+
+
+class ModelTableTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = test_config()
+        cls.settings = ev.eval_settings(cls.cfg)
+        cls.results, cls.qrels, _ = rx.fixture_runs(cls.cfg)
+        cls.rows = rx.model_table(cls.results, cls.qrels, BASE, cls.settings, seed=42)
+
+    def test_runs_and_metrics(self) -> None:
+        self.assertEqual(rx.sort_runs(self.results),
+                         [BASE, "fixture__vsm__none__base", "fixture__bm25f_a__none__w32211",
+                          "fixture__bm25f_b__none__w32211"])
+        metrics = rx.metric_names(int(self.settings["map_depth"]))
+        self.assertEqual(len(self.rows), 4 * len(metrics))
+        self.assertEqual([r["metric"] for r in self.rows[:len(metrics)]], metrics)
+        self.assertEqual(self.rows[0]["run_name"], BASE)
+
+    def test_baseline_row_is_empty(self) -> None:
+        for r in self.rows:
+            if r["run_name"] == BASE:
+                self.assertEqual((r["delta"], r["raw_p"], r["adj_p"], r["is_sig"]), (None, None, None, None))
+
+    def test_values_and_deltas_match_evaluate(self) -> None:
+        kw = {"binary_threshold": int(self.settings["binary_threshold"]),
+              "map_depth": int(self.settings["map_depth"])}
+        means = {n: ev.evaluate_run(res, self.qrels, **kw)[0] for n, res in self.results.items()}
+        for r in self.rows:
+            if r["metric"] == rx.CONDENSED:
+                continue
+            self.assertAlmostEqual(r["value"], means[r["run_name"]][r["metric"]])
+            if r["run_name"] != BASE:
+                self.assertAlmostEqual(r["delta"], r["value"] - means[BASE][r["metric"]])
+
+    def test_significance_matches_b_per_metric(self) -> None:
+        kw = {"binary_threshold": int(self.settings["binary_threshold"]),
+              "map_depth": int(self.settings["map_depth"])}
+        per_q = {n: ev.evaluate_run(res, self.qrels, **kw)[1] for n, res in self.results.items()}
+        map_metric = f"map@{self.settings['map_depth']}"
+        for metric in ("ndcg@10", "recall@100", map_metric):
+            expected = ev.significance_test(
+                per_q[BASE][metric], {n: per_q[n][metric] for n in self.results if n != BASE},
+                method=self.settings["sig_test"], mtc_method=self.settings["mtc_method"],
+                alpha=self.settings["alpha"], seed=42)
+            got = {r["run_name"]: r for r in self.rows if r["metric"] == metric and r["run_name"] != BASE}
+            for e in expected:
+                self.assertEqual(got[e["run_name"]]["adj_p"], e["adj_p"])
+                self.assertEqual(got[e["run_name"]]["is_sig"], e["is_sig"])
+
+    def test_untested_metrics_have_no_p(self) -> None:
+        for r in self.rows:
+            if r["metric"] in ("judged@10", rx.CONDENSED) and r["run_name"] != BASE:
+                self.assertIsNotNone(r["delta"])
+                self.assertIsNone(r["adj_p"])
+
+    def test_missing_baseline(self) -> None:
+        with self.assertRaises(ValueError):
+            rx.model_table(self.results, self.qrels, "fixture__bm25__none__nope", self.settings, seed=42)
+
+    def test_csv_format(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = rx.write_table_csv(Path(tmp) / "t" / "rank_models.csv", self.rows)
+            with path.open(encoding="utf-8") as fh:
+                rows = list(csv.reader(fh))
+        self.assertEqual(tuple(rows[0]), rx.CSV_FIELDS)
+        self.assertEqual(len(rows), len(self.rows) + 1)
+        self.assertEqual(rows[1][3:], ["", "", "", ""])  # baseline 列
+        tested = [r for r in rows[1:] if r[0] != BASE and r[1] == "ndcg@10"]
+        self.assertTrue(all(r[6] in ("true", "false") for r in tested))
+
+    def test_markdown(self) -> None:
+        md = rx.format_markdown(self.rows, baseline=BASE, settings=self.settings, n_queries=len(self.qrels),
+                                notes=["附註"], provisional=True)
+        self.assertIn("**暫定**", md)
+        self.assertIn("bm25（baseline）", md)
+        self.assertIn("condensed nDCG@10", md)
+        self.assertIn("- 附註", md)
+        self.assertIn("偏向未標註文件較多的系統", md)  # condensed-list 的偏差須註明，不下歸因結論
+        self.assertNotIn("**暫定**", rx.format_markdown(
+            self.rows, baseline=BASE, settings=self.settings, n_queries=len(self.qrels)))
+
+
+class InputTest(unittest.TestCase):
+    def test_experiment_runs(self) -> None:
+        cfg = mock.Mock(data={"experiments": [
+            {"run_name": "wands__bm25__none__base", "model": "bm25", "qe": "none"},
+            {"run_name": "wands__bm25__rocchio__lam05", "model": "bm25", "qe": "rocchio"},
+            {"run_name": "wands__vsm__none__base", "model": "vsm", "qe": "none"}]})
+        self.assertEqual(rx.experiment_runs(cfg), ["wands__bm25__none__base", "wands__vsm__none__base"])
+
+    def test_load_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = runs_mod.write_run(Path(tmp) / f"{BASE}.trec", {"q1": [("d1", 1.0)]}, BASE, 10)
+            results, notes = rx.load_runs([path], 10)
+            self.assertEqual(results, {BASE: {"q1": [("d1", 1.0)]}})
+            self.assertEqual(notes, [f"`{BASE}`：缺少 meta"])
+            with self.assertRaises(FileNotFoundError):
+                rx.load_runs([Path(tmp) / "missing.trec"], 10)
+
+    def test_tie_probe_returns_bool(self) -> None:
+        self.assertIsInstance(rx.b_ties_follow_contract(), bool)
+
+
+class CommandTest(unittest.TestCase):
+    def test_fixture_command_writes_table(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(action="models", fixture=True, runs=None, baseline=None, out_dir=Path(tmp))
+            with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            self.assertTrue((Path(tmp) / "rank_models.csv").is_file())
+            self.assertIn("nDCG@10", (Path(tmp) / "rank_models.md").read_text(encoding="utf-8"))
+
+    def test_bad_baseline_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(action="models", fixture=True, runs=None, baseline="x", out_dir=Path(tmp))
+            with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(rx.run(args), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
