@@ -3712,6 +3712,9 @@ dependencies = [
 dev = [
     { name = "ranx" },
 ]
+llm = [
+    { name = "openai" },
+]
 verify = [
     { name = "pyserini" },
 ]
@@ -3725,7 +3728,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "ranx", specifier = ">=0.3.21" }]
-llm = []
+llm = [{ name = "openai" }]
 verify = [{ name = "pyserini", specifier = ">=2.5.0" }]
 web = []
 
