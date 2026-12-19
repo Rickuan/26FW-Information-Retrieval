@@ -10,16 +10,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from qe_ir import api
 from qe_ir.config import Config
 from qe_ir.llm import (
     CachedLLMClient,
     DiskCache,
     MockLLMClient,
+    build_expansion_record,
+    build_llm_expansions_from_cache,
     cache_key,
     ensure_not_demo_cache,
     extract_prompt_ver,
     generate_batch,
     load_prompt_template,
+    normalize_weights,
+    parse_llm_raw,
+    postprocess_llm_raw,
     render_prompt,
     resolve_api_key,
 )
@@ -209,6 +215,62 @@ class PromptAndBatchTest(unittest.TestCase):
             self.assertTrue(res.stopped_for_budget)
             self.assertEqual(res.generated, 0)
             self.assertEqual(len(mock.calls), 0)
+
+
+class PostProcessTest(unittest.TestCase):
+    def test_parse_json_inside_code_fence(self) -> None:
+        raw = '```json\n{"keywords": ["velvet couch", "loveseat"], "pseudo_doc": "Soft red sofa."}\n```'
+        kw, pd = parse_llm_raw(raw)
+        self.assertEqual(kw, "velvet couch, loveseat")
+        self.assertEqual(pd, "Soft red sofa.")
+
+    def test_parse_plain_fallback_and_numbered_list(self) -> None:
+        raw = "1. crimson couch\n2. velvet sofa"
+        kw, pd = parse_llm_raw(raw)
+        self.assertEqual(kw, "crimson couch\nvelvet sofa")
+        self.assertEqual(pd, "")
+
+    def test_weighted_mix_and_empty_expansion(self) -> None:
+        raw = json.dumps({"keywords": ["velvet"], "pseudo_doc": "sofa"})
+        dist = postprocess_llm_raw(raw, keywords_weight=0.6)
+        self.assertAlmostEqual(dist["velvet"], 0.6, places=6)
+        self.assertAlmostEqual(dist["sofa"], 0.4, places=6)
+        self.assertAlmostEqual(sum(dist.values()), 1.0, places=6)
+        self.assertEqual(postprocess_llm_raw("   "), {})
+        self.assertEqual(
+            normalize_weights({"a": 1, "b": 1, "c": 1}),
+            {"a": 0.333333, "b": 0.333333, "c": 0.333334},
+        )
+
+    def test_build_llm_expansions_from_cache_writes_contract_jsonl(self) -> None:
+        queries = load_queries()
+        tpl = "# prompt_ver: v1\nExpand: {query}"
+        mock = MockLLMClient.from_fixture(fixture_path("llm", "mock_responses.json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = DiskCache(Path(tmp) / "llm")
+            client = CachedLLMClient(mock, cache)
+            generate_batch(queries, client, model="mock", prompt_template=tpl, params={"temperature": 0.0})
+            out_path = Path(tmp) / "llm__mock__v1.jsonl"
+            records = build_llm_expansions_from_cache(
+                queries,
+                cache,
+                out_path,
+                model="mock",
+                prompt_template=tpl,
+                prompt_ver="v1",
+                params={"temperature": 0.0},
+            )
+            self.assertEqual(len(records), len(queries))
+            lines = out_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), len(queries))
+            for line in lines:
+                rec = json.loads(line)
+                self.assertEqual(rec["method"], "llm")
+                self.assertEqual(rec["meta"]["analyzer_ver"], api.analyzer_ver())
+                self.assertEqual(rec["meta"]["prompt_ver"], "v1")
+                self.assertAlmostEqual(sum(rec["orig"].values()), 1.0, places=5)
+                self.assertAlmostEqual(sum(rec["expansion"].values()), 1.0, places=5)
+                self.assertTrue(all(v >= 0 for v in rec["expansion"].values()))
 
 
 if __name__ == "__main__":

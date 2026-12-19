@@ -12,11 +12,13 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
+from qe_ir import api
 from qe_ir.config import Config
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -480,3 +482,192 @@ def generate_batch(
         stopped_for_budget=stopped,
         failures=failures,
     )
+
+
+# ---------- Post-processing & expansion JSONL writer (T05-03) ----------
+
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_LIST_PREFIX_RE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+", re.MULTILINE)
+
+
+def normalize_weights(
+    weights: Mapping[str, float],
+    *,
+    top_n: int | None = None,
+    decimals: int = 6,
+) -> dict[str, float]:
+    """Filter non-positive weights, optionally keep top-N, normalize to sum 1.0."""
+    positive = [(term, float(w)) for term, w in weights.items() if w > 0]
+    if not positive:
+        return {}
+    if top_n is not None and top_n > 0 and len(positive) > top_n:
+        positive.sort(key=lambda item: (-item[1], item[0]))
+        positive = positive[:top_n]
+    total = sum(w for _, w in positive)
+    if total <= 0:
+        return {}
+    rounded = {term: round(w / total, decimals) for term, w in sorted(positive)}
+    # Remove any terms that rounded to 0.0 and adjust residual on max-weight term
+    rounded = {term: w for term, w in rounded.items() if w > 0}
+    if not rounded:
+        return {}
+    residual = round(1.0 - sum(rounded.values()), decimals)
+    if residual != 0:
+        max_term = max(rounded.items(), key=lambda item: (item[1], item[0]))[0]
+        rounded[max_term] = round(rounded[max_term] + residual, decimals)
+    return dict(sorted(rounded.items()))
+
+
+def _strip_markdown_fences(raw: str) -> str:
+    match = _CODE_FENCE_RE.search(raw)
+    return match.group(1).strip() if match else raw.strip()
+
+
+def _try_parse_json_dict(text: str) -> dict[str, Any] | None:
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            try:
+                obj = json.loads(text[start : end + 1])
+                return obj if isinstance(obj, dict) else None
+            except json.JSONDecodeError:
+                return None
+    return None
+
+
+def parse_llm_raw(raw: str) -> tuple[str, str]:
+    """Clean raw LLM output into `(keywords_text, pseudo_doc_text)` without tokenizing."""
+    cleaned = _strip_markdown_fences(raw or "")
+    if not cleaned:
+        return "", ""
+    obj = _try_parse_json_dict(cleaned)
+    if obj is not None:
+        kw = obj.get("keywords", "")
+        if isinstance(kw, list):
+            kw_text = ", ".join(str(x).strip() for x in kw if str(x).strip())
+        else:
+            kw_text = str(kw).strip()
+        pseudo = obj.get("pseudo_doc", "")
+        pseudo_text = str(pseudo).strip() if pseudo is not None else ""
+        return kw_text, pseudo_text
+    # Fallback for plain comma-separated or numbered-list outputs
+    kw_text = _LIST_PREFIX_RE.sub("", cleaned).strip()
+    return kw_text, ""
+
+
+def postprocess_llm_raw(
+    raw: str,
+    *,
+    keywords_weight: float = 0.6,
+    top_n: int | None = None,
+) -> dict[str, float]:
+    """Convert raw LLM text into a normalized expansion term distribution.
+
+    Calls `api.analyze()` once on `keywords` and once on `pseudo_doc` (never
+    twice on the same text; Porter is non-idempotent).
+    """
+    if not (0.0 <= keywords_weight <= 1.0):
+        raise ValueError(f"keywords_weight must be in [0, 1], got {keywords_weight}")
+    kw_text, pseudo_text = parse_llm_raw(raw)
+    kw_dist = normalize_weights(Counter(api.analyze(kw_text))) if kw_text else {}
+    pd_dist = normalize_weights(Counter(api.analyze(pseudo_text))) if pseudo_text else {}
+
+    if not kw_dist and not pd_dist:
+        return {}
+    if not pd_dist:
+        return normalize_weights(kw_dist, top_n=top_n)
+    if not kw_dist:
+        return normalize_weights(pd_dist, top_n=top_n)
+
+    pd_weight = 1.0 - keywords_weight
+    merged: dict[str, float] = {}
+    for term in set(kw_dist) | set(pd_dist):
+        merged[term] = keywords_weight * kw_dist.get(term, 0.0) + pd_weight * pd_dist.get(term, 0.0)
+    return normalize_weights(merged, top_n=top_n)
+
+
+def build_expansion_record(
+    qid: str | None,
+    query: str,
+    raw: str,
+    *,
+    model: str,
+    prompt_ver: str,
+    keywords_weight: float = 0.6,
+    params: Mapping[str, Any] | None = None,
+    analyzer_ver: str | None = None,
+    top_n: int | None = None,
+    ts: str | None = None,
+) -> dict[str, Any]:
+    """Build a CONTRACTS §3 expansion record for method='llm'."""
+    orig = normalize_weights(Counter(api.analyze(query)))
+    expansion = postprocess_llm_raw(raw, keywords_weight=keywords_weight, top_n=top_n)
+    return {
+        "qid": qid,
+        "query": query,
+        "method": "llm",
+        "orig": orig,
+        "expansion": expansion,
+        "raw": raw,
+        "meta": {
+            "analyzer_ver": analyzer_ver or api.analyzer_ver(),
+            "params": dict(params or {}),
+            "model": model,
+            "prompt_ver": prompt_ver,
+            "ts": ts or _utc_now_iso(),
+        },
+    }
+
+
+def write_expansions_jsonl(path: Path | str, records: Sequence[Mapping[str, Any]]) -> Path:
+    """Write expansion records as deterministic UTF-8 JSONL."""
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", encoding="utf-8") as fh:
+        for rec in records:
+            fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+    return out
+
+
+def build_llm_expansions_from_cache(
+    queries: Sequence[Mapping[str, str]],
+    cache: DiskCache,
+    output_path: Path | str,
+    *,
+    model: str,
+    prompt_template: str,
+    prompt_ver: str,
+    params: Mapping[str, Any] | None = None,
+    keywords_weight: float = 0.6,
+    top_n: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read cached raw LLM responses (formal cache only) and write expansion JSONL."""
+    ensure_not_demo_cache(cache.cache_dir)
+    params_dict = dict(params or {})
+    records: list[dict[str, Any]] = []
+    for row in queries:
+        qid = str(row["qid"])
+        query = str(row["query"])
+        prompt = render_prompt(prompt_template, query)
+        key = cache_key(model, prompt, params_dict)
+        cached = cache.get(key)
+        if cached is None:
+            raise FileNotFoundError(f"Missing formal cache entry for qid={qid!r} key={key}")
+        records.append(
+            build_expansion_record(
+                qid,
+                query,
+                cached.text,
+                model=model,
+                prompt_ver=prompt_ver,
+                keywords_weight=keywords_weight,
+                params={**params_dict, "keywords_weight": keywords_weight},
+                top_n=top_n,
+            )
+        )
+    write_expansions_jsonl(output_path, records)
+    return records
