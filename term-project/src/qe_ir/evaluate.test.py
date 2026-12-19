@@ -90,5 +90,41 @@ class EvaluateCoreTests(unittest.TestCase):
         self.assertEqual(len(rows), 1 + 4 * 4)
 
 
+class SignificanceTests(unittest.TestCase):
+    def test_identical_vs_clearly_better_run_ttest_and_fisher(self) -> None:
+        qids = [f"q{i}" for i in range(20)]
+        base = {q: 0.40 + 0.01 * (i % 5) for i, q in enumerate(qids)}
+        same = dict(base)
+        better = {q: base[q] + 0.25 + 0.005 * (i % 3) for i, q in enumerate(qids)}
+
+        for method in ("ttest", "fisher"):
+            res = evaluate.significance_test(
+                base,
+                {"same": same, "better": better},
+                method=method,
+                mtc_method="holm",
+                alpha=0.05,
+                n_resamples=2000,
+                seed=42,
+            )
+            by_name = {r["run_name"]: r for r in res}
+            self.assertAlmostEqual(by_name["same"]["raw_p"], 1.0, places=6)
+            self.assertFalse(by_name["same"]["is_sig"])
+            self.assertLess(by_name["better"]["raw_p"], 0.01)
+            self.assertLess(by_name["better"]["adj_p"], 0.01)
+            self.assertTrue(by_name["better"]["is_sig"])
+
+    def test_holm_bonferroni_adjustment_and_none_option(self) -> None:
+        adj = evaluate.holm_bonferroni([0.01, 0.04, 0.03])
+        self.assertAlmostEqual(adj[0], 0.03)
+        self.assertAlmostEqual(adj[2], 0.06)
+        self.assertAlmostEqual(adj[1], 0.06)
+
+        base = {f"q{i}": 0.2 for i in range(10)}
+        t1 = {f"q{i}": 0.2 + (0.05 if i % 2 == 0 else 0.01) for i in range(10)}
+        res_none = evaluate.significance_test(base, {"t1": t1}, mtc_method="none")
+        self.assertAlmostEqual(res_none[0]["raw_p"], res_none[0]["adj_p"])
+
+
 if __name__ == "__main__":
     unittest.main()

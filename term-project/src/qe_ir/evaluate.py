@@ -140,3 +140,102 @@ def write_per_query_csv(
                 for qid in sorted(qscores):
                     writer.writerow([run_name, qid, metric, f"{qscores[qid]:.6f}"])
     return out_path
+
+
+def paired_ttest(base_scores: Sequence[float], target_scores: Sequence[float]) -> float:
+    """雙尾 paired t-test；若樣本數不足或差異全為 0 則回傳 1.0。"""
+    from scipy import stats
+
+    if len(base_scores) != len(target_scores):
+        raise ValueError("base_scores 與 target_scores 長度必須相同")
+    if len(base_scores) < 2:
+        return 1.0
+    diffs = np.asarray(target_scores, dtype=float) - np.asarray(base_scores, dtype=float)
+    if np.allclose(diffs, 0.0):
+        return 1.0
+    _, p_val = stats.ttest_rel(target_scores, base_scores)
+    if np.isnan(p_val):
+        return 1.0
+    return float(p_val)
+
+
+def fisher_randomization_test(
+    base_scores: Sequence[float],
+    target_scores: Sequence[float],
+    *,
+    n_resamples: int = 10000,
+    seed: int = 42,
+) -> float:
+    """雙尾配對 Fisher randomization test（固定 seed、10,000 次符號置換）。"""
+    if len(base_scores) != len(target_scores):
+        raise ValueError("base_scores 與 target_scores 長度必須相同")
+    diffs = np.asarray(target_scores, dtype=float) - np.asarray(base_scores, dtype=float)
+    if len(diffs) == 0 or np.allclose(diffs, 0.0):
+        return 1.0
+    obs = abs(float(np.mean(diffs)))
+    rng = np.random.default_rng(seed)
+    signs = rng.choice((-1.0, 1.0), size=(n_resamples, len(diffs)))
+    perm_means = np.abs((signs * diffs).mean(axis=1))
+    exceed = int(np.sum(perm_means >= obs - 1e-12))
+    return float((exceed + 1) / (n_resamples + 1))
+
+
+def holm_bonferroni(p_values: Sequence[float]) -> list[float]:
+    """Holm-Bonferroni 逐步多重比較校正，依原順序回傳校正後 p-value。"""
+    m = len(p_values)
+    if m == 0:
+        return []
+    order = sorted(range(m), key=lambda i: p_values[i])
+    adjusted = [1.0] * m
+    prev = 0.0
+    for rank, idx in enumerate(order):
+        val = min(1.0, max(prev, (m - rank) * float(p_values[idx])))
+        adjusted[idx] = val
+        prev = val
+    return adjusted
+
+
+def significance_test(
+    baseline_per_query: Mapping[str, float],
+    targets_per_query: Mapping[str, Mapping[str, float]],
+    *,
+    method: str = "ttest",
+    mtc_method: str = "holm",
+    alpha: float = 0.05,
+    n_resamples: int = 10000,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """對多個目標 run 執行與 baseline 的配對顯著性檢定與多重比較校正。"""
+    if method not in ("ttest", "fisher"):
+        raise ValueError(f"不支援的 sig_test 方法：{method!r}")
+    if mtc_method not in ("holm", "none"):
+        raise ValueError(f"不支援的 mtc_method：{mtc_method!r}")
+
+    qids = sorted(baseline_per_query)
+    base_vec = [float(baseline_per_query[q]) for q in qids]
+    target_names = sorted(targets_per_query)
+    raw_ps: list[float] = []
+    deltas: list[float] = []
+
+    for name in target_names:
+        t_map = targets_per_query[name]
+        if set(t_map) != set(baseline_per_query):
+            raise ValueError(f"run {name!r} 的 qid 集合與 baseline 不一致")
+        t_vec = [float(t_map[q]) for q in qids]
+        deltas.append(float(np.mean(t_vec) - np.mean(base_vec)) if qids else 0.0)
+        if method == "ttest":
+            raw_ps.append(paired_ttest(base_vec, t_vec))
+        else:
+            raw_ps.append(fisher_randomization_test(base_vec, t_vec, n_resamples=n_resamples, seed=seed))
+
+    adj_ps = holm_bonferroni(raw_ps) if mtc_method == "holm" else list(raw_ps)
+    return [
+        {
+            "run_name": name,
+            "delta": delta,
+            "raw_p": raw_p,
+            "adj_p": adj_p,
+            "is_sig": bool(adj_p < alpha),
+        }
+        for name, delta, raw_p, adj_p in zip(target_names, deltas, raw_ps, adj_ps)
+    ]
