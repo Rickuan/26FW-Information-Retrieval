@@ -30,10 +30,10 @@
 | D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | — | ⏳ | T05-06 |
 | D-22 | QE 是否疊在 BM25F 上 | 由 A、B 共同決定是否做；若做，由 B 執行 | ⏳ | T05-12 |
 | D-23 | 分級映射與二元門檻；qrels 去重；無相關文件的 query | 預設值，可在 config 修改：映射見 [CONTRACTS §10](CONTRACTS.md#10-評估協議)；去重取最高 grade；query 366 照實保留（決策紀錄 2026-12-15） | ✅（預設值） | T06-01、T01-03、T01-04、T06-02 |
-| D-24 | 指標集合與 MAP 截斷深度 | nDCG@10、Recall@100、MAP、judged@10；MAP 深度預設同 run 深度（1000） | ⏳ | T06-02 |
+| D-24 | 指標集合與 MAP 截斷深度 | nDCG@10、Recall@100、MAP、judged@10；`map_depth = 1000`（與 run 深度一致） | ✅ | T06-02 |
 | D-25 | 切分策略 | 見 [CONTRACTS §10](CONTRACTS.md#10-評估協議) | ✅ | T06、T04-06 |
-| D-26 | 顯著性檢定方法、α、多重比較校正 | paired test、α=0.05、做校正 | ⏳ | T06-03 |
-| D-27 | 贏/輸/平門檻 ε | 0.01 | ⏳ | T07-01 |
+| D-26 | 顯著性檢定方法、α、多重比較校正 | `sig_test = "ttest"`（支援 `"fisher"`）、`alpha = 0.05`、`mtc_method = "holm"`（支援 `"none"`） | ✅ | T06-03 |
+| D-27 | 贏/輸/平門檻 ε | `win_tie_epsilon = 0.01`（`\|Δ nDCG@10\| < ε` 視為平） | ✅ | T07-01 |
 | D-28 | Demo 是否即時呼叫 LLM | 允許，僅限 demo（[CONTRACTS §9](CONTRACTS.md#9-技術注意事項) 第 7 點） | ✅ | T03-01、T05-08 |
 | D-29 | Web demo 框架 | —（若框架需要模板，放 `src/templates/`） | ⏳ | T03-01 |
 | D-30 | CONTRACTS 與 API.md 的分工；run 檔深度 | 介面簽名與屬性名稱只寫在 [API.md](API.md)，CONTRACTS §5 只留原則；run 檔每個 query 最多 1000 筆、只輸出分數 > 0 的文件 | ✅ | — |
@@ -82,3 +82,7 @@
 | 2026-12-15 | D-15 | （T02-06 結果，`analyzer_ver` a2-e6fa669f1b33）WANDS 480 個 query **四項皆達到門檻**：top-10 重疊率 0.955（min 0.70）、top-100 重疊率 0.980（min 0.92）、Kendall τ-b 0.943（min 0.78）、nDCG@10 我方 0.7092 vs Pyserini 0.7086（Δ +0.0005）；fixture 四項皆為 1。**差異來源**：Lucene 以 1 byte 有損編碼文件長度（SmallFloat，長度 ≥ 24 時只保留 4 個有效位元，WANDS 87.9% 的文件長度被改變），把正式引擎的長度換成 Lucene 編碼後的值重算，top-10／top-100 重疊率與 τ 皆為 1.000，差異完全由此解釋；Lucene BM25 省略常數 (k1+1)（只改尺度）。同分比例（top-100）我方 0.119、Lucene 0.395（量化後長度相同的文件變成同分）。**比對方式的補充**：Pyserini API 回傳的分數會四捨五入到 4 位並以 1e-6 錯開同分（Anserini ScoreTiesAdjusterReranker），因此比對改用同一 Pyserini 索引上 Lucene 10.5 `BM25Similarity` 的原始分數（× (k1+1)），兩邊再以 `api.sort_key` 重新排序；Pyserini API 的名次與 Lucene 原始分數的名次在 100% 的 query 相同 | 結果寫在 `output/eval/verify/pyserini_compare.csv`；Pyserini 2.5.0、JDK 21 |
 | 2026-12-15 | D-14 | Pyserini 2.5.0 安裝成功（verify 分組，含 torch 等，`.venv` 約 6.3 GB），JDK 21.0.13；不需要 Anserini jar 備案。`JAVA_HOME` 未設定時由 PATH 上的 java 推得 | 本機 `env --verify` 全部 PASS |
 | 2026-12-15 | D-34 | （T02-07，`analyzer_ver` a2-e6fa669f1b33，`verify sanity`）`wands__bm25__none__base` **通過，0 個 FAIL**：run 格式正確、`analyzer_ver` 為目前版本；480 個 query 中 1 個沒有結果（383 `minnestrista`，詞不在 corpus 中）、55 個不足 1000 筆。指標（ranx；nDCG@10 分級 Exact=2／Partial=1，Recall@100、MAP 以 grade ≥ 1 為相關，judged@10 除以 10；480 個 query 平均，query 366 以 0 計入）：我方 nDCG@10 0.7092、Recall@100 0.3797、MAP 0.5740、judged@10 0.8098；Pyserini 0.7086、0.3792、0.5734、0.8088。評估流程自我檢查：oracle run 在 479 個有相關文件的 query 上 nDCG@10 皆為 1；隨機 run（seed 42）nDCG@10 0.0062、MAP 0.0004。與 Pyserini 的逐 query nDCG@10 相差 > 0.1 只有 query 424（`wayfair comforters`，+0.104）：唯一的相關文件 12352 我方第 1、Pyserini 第 2，因為 Lucene 把文件 39288 的長度由 240 編碼為 232、分數略升而超前，屬 D-15 記錄的長度編碼差異。D-15 四項皆達到。**提醒成員 B**：baseline 的 judged@10 只有 0.81，top-10 約 19% 未標註（CONTRACTS §9-4），QE 撈到的新文件被當成不相關的情況會更多 | 結果寫在 `output/eval/verify/sanity.csv`；Recall@100 偏低是因為 WANDS 每個 query 的相關文件很多（oracle 的 Recall@100 也只有 0.59），不是錯誤 |
+| 2026-12-16 | D-23 | 主表維持 `{Exact=2, Partial=1, Irrelevant=0}`、`binary_threshold=1`、`qrels_dedup="max"`；另支援 `{Exact=3, Partial=1, Irrelevant=0}`（來自 $2^{\text{rel}}-1$ 指數增益）對照表，不更動主表 | 主表沿用線性分級以對齊既有 sanity 檢查；指數增益對照可檢驗高相關商品對 nDCG 排名的敏感度 |
+| 2026-12-16 | D-24 | `map_depth = 1000`，對應 TREC / `ranx` `map@1000` | 與 `[output] depth = 1000` 及 T02-07 健全性檢查口徑一致 |
+| 2026-12-16 | D-26 | `sig_test = "ttest"`（同時支援 `"fisher"` 置換檢定）、`alpha = 0.05`、`mtc_method = "holm"`（支援 `"none"` 關閉） | paired t-test 為標準 IR 顯著性檢定，搭配 Holm-Bonferroni 控制多方法比較之 family-wise error rate |
+| 2026-12-16 | D-27 | `win_tie_epsilon = 0.01`（`\|Δ nDCG@10\| < ε` 視為平手） | 過濾微小數值波動，供 T07-01 贏/輸/平分析共用 |
