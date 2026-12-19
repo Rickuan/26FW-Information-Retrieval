@@ -55,7 +55,7 @@ model = "gemini-3.5-flash-lite"
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
 temperature = 0.0
 max_budget_usd = 0.0
-rate_limit_rpm = 15                     # 正式呼叫 API 前依 AI Studio Quotas 面板調整
+rate_limit_rpm = 12                     # Free tier RPM=15，留餘裕防 429（RPD=500，480 query 約需 40 分鐘）
 max_retries = 3
 prompt_ver = "v1"
 
