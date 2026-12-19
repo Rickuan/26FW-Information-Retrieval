@@ -17,9 +17,13 @@ from qe_ir.llm import (
     MockLLMClient,
     cache_key,
     ensure_not_demo_cache,
+    extract_prompt_ver,
+    generate_batch,
+    load_prompt_template,
+    render_prompt,
     resolve_api_key,
 )
-from qe_ir.testing import fixture_path
+from qe_ir.testing import fixture_path, load_queries
 
 
 class CacheKeyAndGuardTest(unittest.TestCase):
@@ -118,6 +122,93 @@ class CachedLLMClientTest(unittest.TestCase):
             now[0] += 0.5
             client.generate("mock", "q2", {})
             self.assertEqual(sleeps, [1.5])
+
+
+class PromptAndBatchTest(unittest.TestCase):
+    def test_prompt_v1_template_has_version_and_no_fixture_leak(self) -> None:
+        prompt_path = Path(__file__).resolve().parents[1] / "prompts" / "v1_qe_expand.txt"
+        tpl = load_prompt_template(prompt_path)
+        self.assertEqual(extract_prompt_ver(tpl), "v1")
+        for row in load_queries():
+            self.assertNotIn(row["query"].lower(), tpl.lower())
+        rendered = render_prompt(tpl, "wooden coffee table")
+        self.assertIn("wooden coffee table", rendered)
+        self.assertNotIn("# prompt_ver:", rendered)
+
+    def test_batch_dry_run_and_resume_with_failure_log(self) -> None:
+        queries = load_queries()
+        tpl = "# prompt_ver: v1\nExpand: {query}"
+        mock = MockLLMClient.from_fixture(
+            fixture_path("llm", "mock_responses.json"),
+            failures={"wall clock": [RuntimeError("boom")]},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = DiskCache(Path(tmp) / "llm")
+            client = CachedLLMClient(mock, cache, max_retries=0)
+            fail_log = Path(tmp) / "failures.jsonl"
+
+            dry = generate_batch(
+                queries,
+                client,
+                model="mock",
+                prompt_template=tpl,
+                params={"temperature": 0.0},
+                dry_run=True,
+                est_cost_per_1k_tokens=0.002,
+            )
+            self.assertEqual(dry.total, len(queries))
+            self.assertEqual(dry.pending, len(queries))
+            self.assertEqual(dry.generated, 0)
+            self.assertGreater(dry.estimated_cost_usd, 0.0)
+            self.assertEqual(len(mock.calls), 0)
+
+            res1 = generate_batch(
+                queries,
+                client,
+                model="mock",
+                prompt_template=tpl,
+                params={"temperature": 0.0},
+                max_budget_usd=1.0,
+                failure_log_path=fail_log,
+            )
+            self.assertEqual(res1.generated, len(queries) - 1)
+            self.assertEqual(len(res1.failures), 1)
+            self.assertEqual(res1.failures[0]["qid"], "12")
+            self.assertTrue(fail_log.is_file())
+
+            # Resume: only the failed query should be retried
+            mock.calls.clear()
+            res2 = generate_batch(
+                queries,
+                client,
+                model="mock",
+                prompt_template=tpl,
+                params={"temperature": 0.0},
+                max_budget_usd=1.0,
+            )
+            self.assertEqual(res2.cache_hits, len(queries) - 1)
+            self.assertEqual(res2.pending, 1)
+            self.assertEqual(res2.generated, 1)
+            self.assertEqual(len(res2.failures), 0)
+            self.assertEqual(len(mock.calls), 1)
+
+    def test_batch_stops_when_estimated_cost_exceeds_budget(self) -> None:
+        queries = load_queries()
+        tpl = "# prompt_ver: v1\nExpand: {query}"
+        mock = MockLLMClient(default_response="ok")
+        with tempfile.TemporaryDirectory() as tmp:
+            client = CachedLLMClient(mock, DiskCache(Path(tmp) / "llm"))
+            res = generate_batch(
+                queries,
+                client,
+                model="mock",
+                prompt_template=tpl,
+                max_budget_usd=0.0,
+                est_cost_per_1k_tokens=0.01,
+            )
+            self.assertTrue(res.stopped_for_budget)
+            self.assertEqual(res.generated, 0)
+            self.assertEqual(len(mock.calls), 0)
 
 
 if __name__ == "__main__":

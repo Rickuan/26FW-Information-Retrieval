@@ -10,11 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from qe_ir.config import Config
 
@@ -334,3 +335,148 @@ class CachedLLMClient:
                     self._sleep(delay)
         assert last_exc is not None
         raise last_exc
+
+
+# ---------- Prompt v1 loading & resumable batch generation (T05-02) ----------
+
+_PROMPT_VER_RE = re.compile(r"^#\s*prompt_ver:\s*(\S+)\s*$", re.MULTILINE)
+
+
+def load_prompt_template(path: Path | str) -> str:
+    """Read prompt template text from disk."""
+    return Path(path).read_text(encoding="utf-8")
+
+
+def extract_prompt_ver(template: str, fallback: str = "v1") -> str:
+    """Extract `# prompt_ver: <ver>` header marker from a prompt template."""
+    match = _PROMPT_VER_RE.search(template)
+    return match.group(1) if match else fallback
+
+
+def render_prompt(template: str, query: str) -> str:
+    """Strip leading comment header lines and substitute `{query}`."""
+    body_lines = [line for line in template.splitlines() if not line.startswith("#")]
+    body = "\n".join(body_lines).strip()
+    return body.replace("{query}", query)
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token estimate (~4 chars/token) for dry-run budgeting."""
+    return max(1, (len(text) + 3) // 4)
+
+
+@dataclass
+class BatchResult:
+    """Summary of a resumable batch LLM generation run."""
+
+    total: int
+    cache_hits: int
+    pending: int
+    generated: int
+    estimated_tokens: int
+    estimated_cost_usd: float
+    actual_cost_usd: float
+    stopped_for_budget: bool
+    failures: list[dict[str, str]] = field(default_factory=list)
+
+
+def generate_batch(
+    queries: Sequence[Mapping[str, str]],
+    client: CachedLLMClient,
+    *,
+    model: str,
+    prompt_template: str,
+    params: Mapping[str, Any] | None = None,
+    dry_run: bool = False,
+    max_budget_usd: float = 0.0,
+    est_cost_per_1k_tokens: float = 0.0,
+    est_completion_tokens: int = 120,
+    failure_log_path: Path | str | None = None,
+) -> BatchResult:
+    """Generate LLM responses for a batch of queries with resume and budget guard.
+
+    Each item in `queries` must contain `"qid"` and `"query"`. Already-cached
+    entries are skipped automatically (resume). If `max_budget_usd` is exceeded
+    by estimated or cumulative cost, execution halts immediately.
+    """
+    params_dict = dict(params or {})
+    total = len(queries)
+    cache_hits = 0
+    to_call: list[tuple[str, str, str, int]] = []
+
+    for row in queries:
+        qid = str(row["qid"])
+        query = str(row["query"])
+        prompt = render_prompt(prompt_template, query)
+        key = cache_key(model, prompt, params_dict)
+        if client.cache.exists(key):
+            cache_hits += 1
+        else:
+            est_tok = estimate_tokens(prompt) + est_completion_tokens
+            to_call.append((qid, query, prompt, est_tok))
+
+    est_tokens = sum(item[3] for item in to_call)
+    est_cost = (est_tokens / 1000.0) * est_cost_per_1k_tokens
+    pending = len(to_call)
+
+    if dry_run:
+        return BatchResult(
+            total=total,
+            cache_hits=cache_hits,
+            pending=pending,
+            generated=0,
+            estimated_tokens=est_tokens,
+            estimated_cost_usd=est_cost,
+            actual_cost_usd=0.0,
+            stopped_for_budget=False,
+        )
+
+    if est_cost > max_budget_usd + 1e-12:
+        return BatchResult(
+            total=total,
+            cache_hits=cache_hits,
+            pending=pending,
+            generated=0,
+            estimated_tokens=est_tokens,
+            estimated_cost_usd=est_cost,
+            actual_cost_usd=0.0,
+            stopped_for_budget=True,
+        )
+
+    generated = 0
+    actual_cost = 0.0
+    stopped = False
+    failures: list[dict[str, str]] = []
+
+    for qid, query, prompt, _ in to_call:
+        if actual_cost > max_budget_usd + 1e-12:
+            stopped = True
+            break
+        try:
+            resp, _ = client.generate(model, prompt, params_dict)
+            actual_cost += resp.cost_usd
+            generated += 1
+            if actual_cost > max_budget_usd + 1e-12:
+                stopped = True
+                break
+        except Exception as exc:
+            failures.append({"qid": qid, "query": query, "error": f"{type(exc).__name__}: {exc}"})
+
+    if failure_log_path is not None and failures:
+        p = Path(failure_log_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("w", encoding="utf-8") as fh:
+            for item in failures:
+                fh.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n")
+
+    return BatchResult(
+        total=total,
+        cache_hits=cache_hits,
+        pending=pending,
+        generated=generated,
+        estimated_tokens=est_tokens,
+        estimated_cost_usd=est_cost,
+        actual_cost_usd=actual_cost,
+        stopped_for_budget=stopped,
+        failures=failures,
+    )
