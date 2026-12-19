@@ -127,6 +127,61 @@ def evaluate_run(
     return means, per_query
 
 
+def filter_condensed_results(
+    results: Mapping[str, Ranked],
+    qrels: Mapping[str, Mapping[str, int]],
+) -> dict[str, list[tuple[str, float]]]:
+    """過濾不在 qrels 中的未標註文件（T06-05 condensed-list 前處理）。"""
+    filtered: dict[str, list[tuple[str, float]]] = {}
+    for qid, judged in qrels.items():
+        docs = [(d, s) for d, s in results.get(qid, []) if d in judged]
+        if docs:
+            filtered[qid] = docs
+    return filtered
+
+
+def evaluate_condensed(
+    results: Mapping[str, Ranked],
+    qrels: Mapping[str, Mapping[str, int]],
+    *,
+    binary_threshold: int = 1,
+    map_depth: int = 1000,
+    grade_remap: Mapping[int, int] | None = None,
+) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
+    """Condensed-list 評估：移除未標註文件後重算 ndcg@10、recall@100、map@{map_depth}（不含 judged@10）。"""
+    condensed = filter_condensed_results(results, qrels)
+    means, per_query = evaluate_run(
+        condensed,
+        qrels,
+        binary_threshold=binary_threshold,
+        map_depth=map_depth,
+        grade_remap=grade_remap,
+    )
+    means.pop("judged@10", None)
+    per_query.pop("judged@10", None)
+    return means, per_query
+
+
+def bootstrap_ci(
+    per_query_scores: Mapping[str, float],
+    *,
+    n_resamples: int = 1000,
+    ci: float = 0.95,
+    seed: int = 42,
+) -> tuple[float, float, float]:
+    """對逐 query 分數有放回抽樣計算 `(mean, ci_low, ci_high)`（T06-06）。"""
+    if not per_query_scores:
+        return 0.0, 0.0, 0.0
+    vals = np.asarray([per_query_scores[q] for q in sorted(per_query_scores)], dtype=float)
+    mean_val = float(np.mean(vals))
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(vals), size=(n_resamples, len(vals)))
+    boot_means = vals[idx].mean(axis=1)
+    alpha = (1.0 - ci) / 2.0
+    low, high = np.quantile(boot_means, [alpha, 1.0 - alpha])
+    return mean_val, float(low), float(high)
+
+
 def write_per_query_csv(
     path: Path | str,
     per_run_scores: Mapping[str, Mapping[str, Mapping[str, float]]],
@@ -361,6 +416,8 @@ def add_arguments(parser) -> None:
     parser.add_argument("--grade-map", default=None, help="分級重映射 Exact,Partial,Irrelevant（例：3,1,0）")
     parser.add_argument("--sig-test", choices=("ttest", "fisher"), default=None, help="顯著性檢定方法")
     parser.add_argument("--mtc", choices=("holm", "none"), default=None, help="多重比較校正方法")
+    parser.add_argument("--condensed", action="store_true", help="同時輸出 condensed-list 評估（移除未標註文件）")
+    parser.add_argument("--bootstrap", action="store_true", help="計算並顯示主指標 nDCG@10 之 95%% Bootstrap 信賴區間")
     parser.add_argument("--fixture", action="store_true", help="使用 fixtures/ 下的 qrels 與 runs 執行")
 
 
@@ -418,4 +475,36 @@ def run(args) -> int:
     )
     (out_dir / "summary.md").write_text(md + "\n", encoding="utf-8")
     print(md)
+
+    if args.condensed:
+        c_means: dict[str, dict[str, float]] = {}
+        c_pq: dict[str, dict[str, dict[str, float]]] = {}
+        for p in run_paths:
+            res = runs_mod.read_run(p, depth=depth)
+            cm, cpq = evaluate_condensed(
+                res,
+                qrels,
+                binary_threshold=int(ecfg["binary_threshold"]),
+                map_depth=int(ecfg["map_depth"]),
+                grade_remap=grade_remap,
+            )
+            c_means[Path(p).stem] = cm
+            c_pq[Path(p).stem] = cpq
+        write_metrics_csv(out_dir / "metrics_condensed.csv", c_means)
+        c_md = format_markdown_table(
+            c_means,
+            c_pq,
+            baseline=baseline,
+            sig_method=args.sig_test or ecfg["sig_test"],
+            mtc_method=args.mtc or ecfg["mtc_method"],
+            alpha=float(ecfg["alpha"]),
+            seed=seed,
+        )
+        print("\n### Condensed-list\n" + c_md)
+
+    if args.bootstrap:
+        print("\n### Bootstrap 95% CI (ndcg@10)")
+        for run_name in sorted(per_query_by_run):
+            mean_v, low_v, high_v = bootstrap_ci(per_query_by_run[run_name]["ndcg@10"], seed=seed)
+            print(f"- {run_name}: {mean_v:.4f} [{low_v:.4f}, {high_v:.4f}]")
     return 0

@@ -169,5 +169,37 @@ class AggregationAndCliTests(unittest.TestCase):
             self.assertTrue((out_dir / "summary.md").exists())
 
 
+class BonusEvalTests(unittest.TestCase):
+    def test_condensed_list_differs_from_standard_when_unjudged_present(self) -> None:
+        qrels = {"q1": {"d1": 2, "d2": 1}, "q2": {"d3": 2}}
+        results = {
+            # d_unjudged 佔據第 1 名，condensed 移除後 d1 升至第 1 名
+            "q1": [("d_unjudged", 10.0), ("d1", 5.0), ("d2", 1.0)],
+            "q2": [("d3", 8.0)],
+        }
+        std_means, _ = evaluate.evaluate_run(results, qrels)
+        cond_means, _ = evaluate.evaluate_condensed(results, qrels)
+        self.assertNotIn("judged@10", cond_means)
+        self.assertGreater(cond_means["ndcg@10"], std_means["ndcg@10"])
+        self.assertAlmostEqual(cond_means["ndcg@10"], 1.0, delta=1e-6)
+
+    def test_condensed_list_on_fixture(self) -> None:
+        qrels = testing.load_qrels()
+        run_file = testing.fixture_path("runs", "fixture__bm25__none__base.trec")
+        res = runs.read_run(run_file)
+        cond_means, cond_pq = evaluate.evaluate_condensed(res, qrels)
+        self.assertEqual(set(cond_means.keys()), {"ndcg@10", "recall@100", "map@1000"})
+        self.assertAlmostEqual(cond_means["ndcg@10"], 1.0, delta=1e-6)
+        self.assertEqual(len(cond_pq["ndcg@10"]), len(qrels))
+
+    def test_bootstrap_ci_reproducible_and_bounded(self) -> None:
+        scores = {f"q{i}": 0.2 + 0.05 * (i % 6) for i in range(30)}
+        m1, l1, h1 = evaluate.bootstrap_ci(scores, n_resamples=1000, ci=0.95, seed=42)
+        m2, l2, h2 = evaluate.bootstrap_ci(scores, n_resamples=1000, ci=0.95, seed=42)
+        self.assertEqual((m1, l1, h1), (m2, l2, h2))
+        self.assertLessEqual(l1, m1)
+        self.assertLessEqual(m1, h1)
+
+
 if __name__ == "__main__":
     unittest.main()
