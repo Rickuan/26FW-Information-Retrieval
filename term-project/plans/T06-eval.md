@@ -78,6 +78,6 @@ run (.trec) + qrels.tsv + config [eval]
 - [x] **Commit 1**：更新 `DECISIONS.md`、`config.toml` `[eval]` 與提交 `plans/T06-eval.md`（T06-01）
 - [x] **Commit 2**：`evaluate.py` 核心評估、`judged@k`、fixture 參考值與 `evaluate.test.py`（T06-02）
 - [x] **Commit 3**：`evaluate.py` 顯著性檢定與多重校正 + 單元測試（T06-03）
-- [ ] **Commit 4**：`metrics.csv` / Markdown 彙整 + `eval` CLI 與 `main.py` 註冊（T06-04）
+- [x] **Commit 4**：`metrics.csv` / Markdown 彙整 + `eval` CLI 與 `main.py` 註冊（T06-04）
 - [ ] **Commit 5（若納入）**：`T06-05` condensed-list 與 `T06-06` bootstrap CI + 單元測試
 - [ ] **收尾**：`plans/T06-eval.md` 更名為 `plans/.done.T06-eval.md`

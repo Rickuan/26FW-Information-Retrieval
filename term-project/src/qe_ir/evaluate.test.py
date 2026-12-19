@@ -126,5 +126,48 @@ class SignificanceTests(unittest.TestCase):
         self.assertAlmostEqual(res_none[0]["raw_p"], res_none[0]["adj_p"])
 
 
+class AggregationAndCliTests(unittest.TestCase):
+    def test_evaluate_runs_and_markdown_auto_includes_new_run(self) -> None:
+        qrels = testing.load_qrels()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            r1 = testing.fixture_path("runs", "fixture__bm25__none__base.trec")
+            r2 = testing.fixture_path("runs", "fixture__bm25__rocchio__lam05.trec")
+            (tmp_dir / r1.name).write_text(r1.read_text(encoding="utf-8"), encoding="utf-8")
+
+            means1, pq1 = evaluate.evaluate_runs(sorted(tmp_dir.glob("*.trec")), qrels)
+            self.assertEqual(list(means1.keys()), ["fixture__bm25__none__base"])
+
+            # 新增 run 檔後重跑即自動納入表內
+            (tmp_dir / r2.name).write_text(r2.read_text(encoding="utf-8"), encoding="utf-8")
+            means2, pq2 = evaluate.evaluate_runs(sorted(tmp_dir.glob("*.trec")), qrels)
+            self.assertEqual(
+                sorted(means2.keys()),
+                ["fixture__bm25__none__base", "fixture__bm25__rocchio__lam05"],
+            )
+
+            m_csv = evaluate.write_metrics_csv(tmp_dir / "metrics.csv", means2)
+            with m_csv.open(encoding="utf-8") as fh:
+                rows = list(csv.reader(fh))
+            self.assertEqual(rows[0], ["run_name", "metric", "value"])
+            self.assertEqual(len(rows), 1 + 2 * 4)
+
+            md = evaluate.format_markdown_table(means2, pq2, baseline="fixture__bm25__none__base")
+            self.assertIn("fixture__bm25__none__base", md)
+            self.assertIn("fixture__bm25__rocchio__lam05", md)
+            self.assertIn("| baseline |", md)
+
+    def test_eval_cli_via_main(self) -> None:
+        import main as cli_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "eval_out"
+            rc = cli_main.main(["eval", "--fixture", "--out-dir", str(out_dir)])
+            self.assertEqual(rc, 0)
+            self.assertTrue((out_dir / "metrics.csv").exists())
+            self.assertTrue((out_dir / "per_query.csv").exists())
+            self.assertTrue((out_dir / "summary.md").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

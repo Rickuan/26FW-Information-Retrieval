@@ -13,6 +13,9 @@ import numpy as np
 
 from qe_ir import config as cfg_mod
 from qe_ir import data as data_mod
+from qe_ir import runs as runs_mod
+
+HELP = "評估 run 檔（nDCG@10、Recall@100、MAP、judged@10）、顯著性檢定與結果彙整"
 
 Ranked = Sequence[tuple[str, float]]
 QrelsDict = dict[str, dict[str, int]]
@@ -239,3 +242,180 @@ def significance_test(
         }
         for name, delta, raw_p, adj_p in zip(target_names, deltas, raw_ps, adj_ps)
     ]
+
+
+def evaluate_runs(
+    run_paths: Sequence[Path | str],
+    qrels: Mapping[str, Mapping[str, int]],
+    *,
+    depth: int = 1000,
+    binary_threshold: int = 1,
+    map_depth: int = 1000,
+    grade_remap: Mapping[int, int] | None = None,
+) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, dict[str, float]]]]:
+    """批次讀取並評估多個 `.trec` run 檔，回傳 `(means_by_run, per_query_by_run)`。"""
+    means_by_run: dict[str, dict[str, float]] = {}
+    per_query_by_run: dict[str, dict[str, dict[str, float]]] = {}
+    for p in run_paths:
+        path = Path(p)
+        run_name = path.stem
+        res = runs_mod.read_run(path, depth=depth)
+        means, per_q = evaluate_run(
+            res,
+            qrels,
+            binary_threshold=binary_threshold,
+            map_depth=map_depth,
+            grade_remap=grade_remap,
+        )
+        means_by_run[run_name] = means
+        per_query_by_run[run_name] = per_q
+    return means_by_run, per_query_by_run
+
+
+def write_metrics_csv(
+    path: Path | str,
+    means_by_run: Mapping[str, Mapping[str, float]],
+) -> Path:
+    """輸出整體指標彙整 CSV（欄位：`run_name,metric,value`）。"""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["run_name", "metric", "value"])
+        for run_name in sorted(means_by_run):
+            for metric, val in means_by_run[run_name].items():
+                writer.writerow([run_name, metric, f"{val:.6f}"])
+    return out_path
+
+
+def format_markdown_table(
+    means_by_run: Mapping[str, Mapping[str, float]],
+    per_query_by_run: Mapping[str, Mapping[str, dict[str, float]]],
+    *,
+    baseline: str | None = None,
+    primary_metric: str = "ndcg@10",
+    sig_method: str = "ttest",
+    mtc_method: str = "holm",
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> str:
+    """產生含 Δ 與顯著性標記（`*`）的 Markdown 比較表。"""
+    if not means_by_run:
+        return ""
+    sample_metrics = list(next(iter(means_by_run.values())).keys())
+    sig_map: dict[str, dict[str, Any]] = {}
+    has_base = baseline is not None and baseline in means_by_run
+    if has_base:
+        assert baseline is not None
+        base_pq = per_query_by_run[baseline][primary_metric]
+        targets = {
+            r: per_query_by_run[r][primary_metric]
+            for r in means_by_run
+            if r != baseline
+        }
+        if targets:
+            for row in significance_test(
+                base_pq,
+                targets,
+                method=sig_method,
+                mtc_method=mtc_method,
+                alpha=alpha,
+                seed=seed,
+            ):
+                sig_map[row["run_name"]] = row
+
+    headers = ["run_name", *sample_metrics]
+    if has_base:
+        headers.append(f"Δ {primary_metric}")
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join(["---"] * len(headers)) + " |",
+    ]
+    for run_name in sorted(means_by_run):
+        vals = [f"{means_by_run[run_name][m]:.4f}" for m in sample_metrics]
+        if has_base:
+            if run_name == baseline:
+                vals.append("baseline")
+            else:
+                row = sig_map[run_name]
+                star = "*" if row["is_sig"] else ""
+                vals.append(f"{row['delta']:+.4f}{star}")
+        lines.append("| " + " | ".join([run_name, *vals]) + " |")
+    return "\n".join(lines)
+
+
+def _parse_grade_map(spec: str | None) -> dict[int, int] | None:
+    if not spec:
+        return None
+    parts = [int(x.strip()) for x in spec.split(",")]
+    if len(parts) != 3:
+        raise ValueError(f"--grade-map 必須為三個整數（Exact,Partial,Irrelevant），收到 {spec!r}")
+    return {2: parts[0], 1: parts[1], 0: parts[2]}
+
+
+def add_arguments(parser) -> None:
+    parser.add_argument("--runs", nargs="+", default=None, help="要評估的 .trec run 檔路徑（預設掃描 runs_dir）")
+    parser.add_argument("--qrels", default=None, help="qrels.tsv 路徑（預設讀 config [data] processed_dir）")
+    parser.add_argument("--baseline", default=None, help="作為顯著性比較基準的 run_name")
+    parser.add_argument("--out-dir", default=None, help="輸出目錄（預設讀 config [eval] eval_dir）")
+    parser.add_argument("--grade-map", default=None, help="分級重映射 Exact,Partial,Irrelevant（例：3,1,0）")
+    parser.add_argument("--sig-test", choices=("ttest", "fisher"), default=None, help="顯著性檢定方法")
+    parser.add_argument("--mtc", choices=("holm", "none"), default=None, help="多重比較校正方法")
+    parser.add_argument("--fixture", action="store_true", help="使用 fixtures/ 下的 qrels 與 runs 執行")
+
+
+def run(args) -> int:
+    import sys
+
+    cfg = cfg_mod.get_config()
+    ecfg = eval_settings(cfg)
+    depth = int(cfg.get("output", "depth"))
+    seed = int(cfg.get("output", "seed"))
+
+    if args.fixture:
+        fx = cfg.path("paths", "fixtures_dir")
+        qrels_path = Path(args.qrels) if args.qrels else fx / "processed" / "qrels.tsv"
+        run_paths = [Path(p) for p in args.runs] if args.runs else sorted((fx / "runs").glob("*.trec"))
+    else:
+        qrels_path = Path(args.qrels) if args.qrels else cfg.path("data", "processed_dir") / "qrels.tsv"
+        run_paths = [Path(p) for p in args.runs] if args.runs else sorted(cfg.path("paths", "runs_dir").glob("*.trec"))
+
+    if not qrels_path.exists():
+        print(f"找不到 qrels 檔：{qrels_path}", file=sys.stderr)
+        return 2
+    if not run_paths:
+        print("找不到任何 .trec run 檔", file=sys.stderr)
+        return 2
+
+    qrels = load_qrels_dict(qrels_path)
+    grade_remap = _parse_grade_map(args.grade_map)
+    means_by_run, per_query_by_run = evaluate_runs(
+        run_paths,
+        qrels,
+        depth=depth,
+        binary_threshold=int(ecfg["binary_threshold"]),
+        map_depth=int(ecfg["map_depth"]),
+        grade_remap=grade_remap,
+    )
+
+    out_dir = Path(args.out_dir) if args.out_dir else ecfg["eval_dir"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_per_query_csv(out_dir / "per_query.csv", per_query_by_run)
+    write_metrics_csv(out_dir / "metrics.csv", means_by_run)
+
+    baseline = args.baseline
+    if baseline is None:
+        baseline = next((r for r in sorted(means_by_run) if "__bm25__none__" in r), None)
+
+    md = format_markdown_table(
+        means_by_run,
+        per_query_by_run,
+        baseline=baseline,
+        sig_method=args.sig_test or ecfg["sig_test"],
+        mtc_method=args.mtc or ecfg["mtc_method"],
+        alpha=float(ecfg["alpha"]),
+        seed=seed,
+    )
+    (out_dir / "summary.md").write_text(md + "\n", encoding="utf-8")
+    print(md)
+    return 0
