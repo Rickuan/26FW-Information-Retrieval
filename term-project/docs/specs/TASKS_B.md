@@ -6,14 +6,14 @@
 
 | ID | 狀態 | 任務 | 依賴 | DoD |
 |---|---|---|---|---|
-| T05-01 | ⏳ | LLM client 抽象（provider-agnostic、重試、速率限制、Mock client）+ 正式磁碟快取 | T00-01（A） | Mock client 可跑完整流程測試；快取 key = hash(model, prompt, params)，測試第二次呼叫 0 次 API；供應商與預算依 D-17 |
-| T05-02 | ⏳ | Prompt v1 + 批次生成腳本 | T05-01、T01-03（A） | `src/prompts/v1_*.txt` 含版本 id，附設計說明（輸出格式、要求內容），不含任何 test query／qrels（D-18）；批次腳本支援 resume、dry-run（顯示預估呼叫數與成本）、預算上限、失敗清單，以 Mock client 測試可中斷續跑 |
-| T05-03 | ⏳ | LLM 擴展後處理：raw → 清理 → `analyze()` → 權重 → 正規化 | T05-02、T00-03（A） | fixture 上產出符合 CONTRACTS §3 的 jsonl（總和為 1、含 `analyzer_ver`） |
-| T05-04 | ⏳ | Composer：`compose(orig, expansion, λ) -> dict`（λ 依方法分開，來自 config） | T00-03（A） | 單元測試：λ=1 回傳 orig；λ=0 回傳 expansion；結果總和為 1 |
-| T05-05 | ⏳ | Rocchio PRF（自寫）：`expand(query) -> (orig, expansion)`、批次寫出 jsonl、產生 run；`expand` 可供 demo 直接呼叫 | T00-03（A）、T05-04 | fixture 上與手算結果吻合；jsonl 符合 CONTRACTS §3；參數依 D-20 |
-| T05-06 | ⏳ | RM3（自寫，在團隊引擎上）：使用 `doc_vector`、`collection_stats`；寫出 jsonl、產生 run | T00-03（A）、T05-04 | fixture 上 relevance model 權重與手算吻合；jsonl 符合 CONTRACTS §3；參數依 D-21 |
-| T05-07 | ⏳ | LLM-QE runner（擴展檔 → composer → `search`）+ 擴展品質人工抽樣 | T05-03、T05-04、T00-04（A） | 在 stub 上產出 `*__llm_v1__*` run，J1 後在真索引上產出；`docs/reports/qe_sample_review.md` 抽查 20 筆：幻覺、洩漏（複述商品名）、離題 |
-| T05-08 | ⏳ | 不走快取的 LLM 呼叫介面（demo 用）：即時生成 → 後處理 → 寫入 demo 快取 | T05-01、T05-03 | Mock client 測試：只寫入 `output/cache/llm_demo/`，正式快取未被寫入；評估路徑讀取 demo 快取時拋錯 |
+| T05-01 | ✅ | LLM client 抽象（provider-agnostic、重試、速率限制、Mock client）+ 正式磁碟快取 | T00-01（A） | Mock client 可跑完整流程測試；快取 key = hash(model, prompt, params)，測試第二次呼叫 0 次 API；供應商與預算依 D-17 |
+| T05-02 | ✅ | Prompt v1 + 批次生成腳本 | T05-01、T01-03（A） | `src/prompts/v1_*.txt` 含版本 id，附設計說明（輸出格式、要求內容），不含任何 test query／qrels（D-18）；批次腳本支援 resume、dry-run（顯示預估呼叫數與成本）、預算上限、失敗清單，以 Mock client 測試可中斷續跑 |
+| T05-03 | ✅ | LLM 擴展後處理：raw → 清理 → `analyze()` → 權重 → 正規化 | T05-02、T00-03（A） | fixture 上產出符合 CONTRACTS §3 的 jsonl（總和為 1、含 `analyzer_ver`） |
+| T05-04 | ✅ | Composer：`compose(orig, expansion, λ) -> dict`（λ 依方法分開，來自 config） | T00-03（A） | 單元測試：λ=1 回傳 orig；λ=0 回傳 expansion；結果總和為 1 |
+| T05-05 | ✅ | Rocchio PRF（自寫）：`expand(query) -> (orig, expansion)`、批次寫出 jsonl、產生 run；`expand` 可供 demo 直接呼叫 | T00-03（A）、T05-04 | fixture 上與手算結果吻合；jsonl 符合 CONTRACTS §3；參數依 D-20 |
+| T05-06 | ✅ | RM3（自寫，在團隊引擎上）：使用 `doc_vector`、`collection_stats`；寫出 jsonl、產生 run | T00-03（A）、T05-04 | fixture 上 relevance model 權重與手算吻合；jsonl 符合 CONTRACTS §3；參數依 D-21 |
+| T05-07 | ✅ | LLM-QE runner（擴展檔 → composer → `search`）+ 擴展品質人工抽樣 | T05-03、T05-04、T00-04（A） | 在 stub 上產出 `*__llm_v1__*` run，J1 後在真索引上產出；`docs/reports/qe_sample_review.md` 抽查 20 筆：幻覺、洩漏（複述商品名）、離題 |
+| T05-08 | ✅ | 不走快取的 LLM 呼叫介面（demo 用）：即時生成 → 後處理 → 寫入 demo 快取 | T05-01、T05-03 | Mock client 測試：只寫入 `output/cache/llm_demo/`，正式快取未被寫入；評估路徑讀取 demo 快取時拋錯 |
 | T06-01 | ✅ | 等級映射與二元門檻決策：填寫 `config.toml` 的 `[eval]` 區段並記錄理由 | T00-01（A） | 決策寫入 DECISIONS（D-23）；T01-03（A）的 fixture 測試以此 config 通過 |
 | T06-02 | ✅ | 評估包裝（nDCG@10、Recall@100、MAP；aggregate 與 per-query CSV）+ judged@k | T00-04（A） | nDCG@10、Recall@100、MAP 以 ranx 在 fixture 上算出的值為參考答案（依 CONTRACTS §7），不必手算，存入 fixture 並吻合（誤差 ≤ 1e-6）；ranx 未提供的 judged@k 以極小手算案例驗證；輸出符合 CONTRACTS §2；MAP 深度依 D-24 |
 | T06-03 | ✅ | 顯著性檢定包裝（paired test + 多重比較校正選項） | T06-02 | 對 fixture 與假 run 有可預期結果；方法依 D-26 |
