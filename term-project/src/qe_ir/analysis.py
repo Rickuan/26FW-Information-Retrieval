@@ -6,9 +6,11 @@ JSONLs, and TREC run files. Text tokenization uses `api.analyze()` exclusively.
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -478,3 +480,75 @@ def sweep_selective_thresholds(
             }
         )
     return out
+
+
+# ---------- `analysis` CLI (T07-04) ----------
+
+def _load_queries_tsv(path: Path | str) -> list[dict[str, str]]:
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    if not lines:
+        return []
+    header = lines[0].split("\t")
+    rows: list[dict[str, str]] = []
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cols = line.split("\t")
+        cols += [""] * (len(header) - len(cols))
+        rows.append(dict(zip(header, cols)))
+    return rows
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--per-query", default=None, help="Path to per_query.csv")
+    parser.add_argument("--queries", default=None, help="Path to queries.tsv")
+    parser.add_argument("--baseline", default="wands__bm25__none__base")
+    parser.add_argument("--methods", nargs="*", default=None)
+    parser.add_argument("--metric", default="ndcg@10")
+    parser.add_argument("--epsilon", type=float, default=None)
+    parser.add_argument("--eval-dir", default=None)
+    parser.add_argument("--min-group-size", type=int, default=20)
+
+
+def run(args: argparse.Namespace) -> int:
+    cfg = cfg_mod.get_config()
+    settings = eval_mod.eval_settings(cfg)
+    eval_dir = Path(args.eval_dir) if args.eval_dir else Path(settings["eval_dir"])
+    pq_path = Path(args.per_query) if args.per_query else eval_dir / "per_query.csv"
+    queries_path = Path(args.queries) if args.queries else cfg.path("data", "processed_dir") / "queries.tsv"
+    if not pq_path.is_file():
+        print(f"error: per_query.csv not found: {pq_path}", file=sys.stderr)
+        return 1
+
+    pq = load_per_query_csv(pq_path)
+    delta_rows, summary_rows = compute_deltas(
+        pq,
+        args.baseline,
+        args.methods,
+        metric=args.metric,
+        epsilon=args.epsilon,
+        cfg=cfg,
+    )
+    write_csv(eval_dir / "delta_by_query.csv", delta_rows)
+    write_csv(eval_dir / "win_loss_tie.csv", summary_rows)
+
+    if queries_path.is_file():
+        queries = _load_queries_tsv(queries_path)
+        base_scores = pq[args.baseline].get(args.metric, {})
+        feats = extract_query_features(queries, base_scores, output_path=eval_dir / "query_features.csv")
+        buckets = bucket_delta_analysis(
+            delta_rows,
+            feats,
+            min_group_size=args.min_group_size,
+            seed=int(cfg.get("output", "seed", 42)),
+        )
+        write_csv(eval_dir / "bucket_analysis.csv", buckets)
+
+    all_runs = [args.baseline, *(r["run_name"] for r in summary_rows)]
+    _, oracle_summary = compute_oracle_upper_bound(pq, all_runs, metric=args.metric)
+    (eval_dir / "oracle_summary.json").write_text(
+        json.dumps(oracle_summary, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"wrote analysis outputs under {eval_dir}")
+    return 0
