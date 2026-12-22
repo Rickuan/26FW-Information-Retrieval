@@ -72,7 +72,7 @@
 
 ### 必做
 
-proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；Rocchio、RM3、LLM-QE；nDCG@10、Recall@100、MAP、judged@10 與顯著性檢定；逐 query 贏/輸/平、分組（短 vs. 長等）、案例研究；Web demo（輸入 query，依 config 欄位清單並排，預設 BM25／BM25F／Rocchio／LLM，含跨欄名次、WANDS query 下拉選單、標註與各欄 nDCG@10、即時 LLM）；報告、簡報、重現流程。即三個 TASKS 檔中「必做」段的全部 task。
+proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；Rocchio、RM3、LLM-QE；nDCG@10、Recall@100、MAP、judged@10 與顯著性檢定；逐 query 贏/輸/平、分組（短 vs. 長等）、案例研究；Web demo（輸入 query，依 config 欄位清單並排，預設三欄：BM25／BM25F-b〔欄內切換〕、Rocchio、LLM，含跨欄名次、WANDS query 下拉選單、標註與各欄 nDCG@10、即時 LLM）；報告、簡報、重現流程。即三個 TASKS 檔中「必做」段的全部 task。
 
 ### 加分（依優先順序；時間不足時從尾端開始刪）
 

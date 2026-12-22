@@ -2,7 +2,7 @@
 
 設計見 plans/T03-demo.md。本檔分三層：
 - **設定與查詢服務**（不 import streamlit，可直接 unittest）：`DemoSettings`／`load_settings` 讀 `[demo]`；
-  `SearchService` 持有引擎、queries、qrels。
+  `SearchService` 持有引擎、queries、qrels 與 Rocchio／LLM 欄的轉接層（`qe_ir.demo_qe.QEAdapter`）。
 - **UI** `app()`：Streamlit 腳本本體（`streamlit run src/qe_ir/web.py` 會以 `__main__` 執行本檔並呼叫它）；
   測試以 `streamlit.testing.v1.AppTest.from_function` 執行。
 - **子命令** `run()`：`uv run python src/main.py demo` → 以子程序執行 `python -m streamlit run`。
@@ -28,19 +28,20 @@ from typing import Any
 
 from qe_ir import api
 from qe_ir.config import CONFIG_PATH, LOCAL_CONFIG_PATH, Config, ConfigError, load_config
+from qe_ir.demo_qe import QE_COLUMNS, LiveLLMError, QEAdapter, normalize_query
 
 HELP = "Web demo（Streamlit）：同一個 query 在多個排序／QE 方法下的結果並排比較"
 
-QE_COLUMNS = ("rocchio", "llm")
 COLUMN_LABELS = {"vsm": "VSM", "bm25": "BM25", "bm25f_a": "BM25F-a", "bm25f_b": "BM25F-b",
                  "rocchio": "Rocchio", "llm": "LLM"}
 ENGINES = ("stub", "index")
 QE_IMPLS = ("fake", "b")
 LLM_MODES = ("mock", "live")
 QE_MODEL = "bm25"     # QE 欄的計分模型（與 baseline 對齊）
-DEFAULT_LAMBDA = 0.5  # [qe] lambda_* 缺值時暫用（B 的 [qe] 尚未 merge），畫面標示「λ 未定」
+FAILED = ("error", "timeout")  # ColumnResult.status：該欄失敗（目前只有即時 LLM 會失敗）
+ORIG_COLOR, EXPANSION_COLOR = "blue", "orange"  # 原 query 詞／擴展詞（T03-03）
 UNJUDGED = "未標註"
-BADGE_COLORS = {"Exact": "green", "Partial": "orange", "Irrelevant": "red", UNJUDGED: "gray"}
+LABEL_DOTS = {"Exact": "🟢", "Partial": "🟠", "Irrelevant": "🔴", UNJUDGED: "⚪"}  # 卡片標題前的標註圓點
 
 
 # ---------- 設定 ----------
@@ -50,11 +51,17 @@ class DemoSettings:
     """`[demo]` 區段（A 維護）。"""
 
     engine: str               # "stub"（fixture）或 "index"（正式索引）
-    columns: tuple[str, ...]  # 顯示的欄：api.MODELS 之一（不加 QE）或 rocchio／llm（以 bm25 計分）
+    columns: tuple[tuple[str, ...], ...]  # 畫面上的欄；每欄一個或多個方法（多個時欄內以下拉選單切換，第一個為預設）
     top_k: int                # 每欄顯示幾張卡片
     port: int
     qe_impl: str = "fake"     # "fake"（B merge 前的暫代品）或 "b"（B 的 prf／qe／llm 模組）
-    llm: str = "mock"         # "mock"（fixture 的固定回應）或 "live"（即時呼叫，第 6 步第 2 段）
+    llm: str = "mock"         # "mock"（fixture 的固定回應）或 "live"（即時呼叫）
+    llm_timeout_s: float = 15.0  # 即時 LLM 的逾時上限（秒）
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """所有要計算的方法（依欄序攤平）；送出時全部計算，切換欄內方法不必重算。"""
+        return tuple(name for column in self.columns for name in column)
 
 
 def load_settings(cfg: Config) -> DemoSettings:
@@ -62,15 +69,7 @@ def load_settings(cfg: Config) -> DemoSettings:
     engine = cfg.get("demo", "engine")
     if engine not in ENGINES:
         raise ConfigError(f"[demo].engine 必須是 {' 或 '.join(ENGINES)}，實際為 {engine!r}")
-    columns = cfg.get("demo", "columns")
-    known = api.MODELS + QE_COLUMNS
-    if not columns or not all(isinstance(c, str) for c in columns):
-        raise ConfigError(f"[demo].columns 必須是非空的字串清單，實際為 {columns!r}")
-    unknown = [c for c in columns if c not in known]
-    if unknown:
-        raise ConfigError(f"[demo].columns 有未知的欄 {unknown}；可用：{', '.join(known)}")
-    if len(set(columns)) != len(columns):
-        raise ConfigError(f"[demo].columns 有重複的欄：{columns!r}")
+    columns = _parse_columns(cfg.get("demo", "columns"))
     top_k = cfg.get("demo", "top_k")
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
         raise ConfigError(f"[demo].top_k 必須是 ≥ 1 的整數，實際為 {top_k!r}")
@@ -80,7 +79,35 @@ def load_settings(cfg: Config) -> DemoSettings:
     llm = cfg.get("demo", "llm")
     if llm not in LLM_MODES:
         raise ConfigError(f"[demo].llm 必須是 {' 或 '.join(LLM_MODES)}，實際為 {llm!r}")
-    return DemoSettings(engine, tuple(columns), top_k, int(cfg.get("demo", "port")), qe_impl, llm)
+    timeout = cfg.get("demo", "llm_timeout_s")
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        raise ConfigError(f"[demo].llm_timeout_s 必須是正數，實際為 {timeout!r}")
+    return DemoSettings(engine, columns, top_k, int(cfg.get("demo", "port")), qe_impl, llm, float(timeout))
+
+
+def _parse_columns(raw: Any) -> tuple[tuple[str, ...], ...]:
+    """`[demo] columns`：每個元素是一欄。字串＝單一方法；字串清單＝同一欄內可切換的排序模型（第一個為預設）。
+
+    方法：api.MODELS（不加 QE）或 rocchio／llm（固定以 bm25 計分，不能放進可切換的欄）；全部不得重複。
+    """
+    known = api.MODELS + QE_COLUMNS
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError(f"[demo].columns 必須是非空清單，實際為 {raw!r}")
+    columns = []
+    for item in raw:
+        names = [item] if isinstance(item, str) else item
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+            raise ConfigError(f"[demo].columns 的每一欄必須是方法名稱或非空的名稱清單，實際為 {item!r}")
+        unknown = [n for n in names if n not in known]
+        if unknown:
+            raise ConfigError(f"[demo].columns 有未知的方法 {unknown}；可用：{', '.join(known)}")
+        if len(names) > 1 and any(n in QE_COLUMNS for n in names):
+            raise ConfigError(f"[demo].columns 中可切換的欄只能放排序模型（rocchio／llm 固定以 bm25 計分）：{item!r}")
+        columns.append(tuple(names))
+    flat = [n for c in columns for n in c]
+    if len(set(flat)) != len(flat):
+        raise ConfigError(f"[demo].columns 有重複的方法：{raw!r}")
+    return tuple(columns)
 
 
 def demo_config(overrides: dict[str, Any] | None = None, use_local: bool = True) -> Config:
@@ -95,7 +122,7 @@ def demo_config(overrides: dict[str, Any] | None = None, use_local: bool = True)
 class ColumnResult:
     """一欄的結果：`ranked` 為完整名次（最多 `[output] depth` 筆），畫面只顯示前 top_k 筆。
 
-    status：ok（有結果或零結果）、error（該欄失敗，`error` 為簡短訊息）、pending（尚未實作的欄）。
+    status：ok（有結果或零結果）、error／timeout（該欄失敗，`error` 為簡短訊息）、pending（尚未實作的欄）。
     model、query：實際送進 `engine.search` 的計分模型與加權 query，`explain` 用同一組才會加總等於分數。
     """
 
@@ -119,7 +146,7 @@ def rank_index(results: dict[str, ColumnResult]) -> dict[str, dict[str, int]]:
 
 
 def cross_ranks(docid: str, results: dict[str, ColumnResult], exclude: str) -> list[tuple[str, str]]:
-    """文件在其他欄的名次：[(欄, "#5" | "—" | "✕")]；—＝該欄沒有檢索到（分數 0 或超過深度），✕＝該欄失敗。
+    """文件在其他欄的名次：[(欄, "#5" | "—" | "✕")]；—＝該欄沒有檢索到（分數 0 或超過深度），✕＝該欄失敗或逾時。
 
     依欄位清單的順序；尚未實作（pending）的欄不列出。
     """
@@ -128,7 +155,7 @@ def cross_ranks(docid: str, results: dict[str, ColumnResult], exclude: str) -> l
     for col, r in results.items():
         if col == exclude or r.status == "pending":
             continue
-        if r.status == "error":
+        if r.status in FAILED:
             out.append((col, "✕"))
         else:
             rank = index[col].get(docid)
@@ -159,236 +186,41 @@ def explain_rows(ex: api.Explanation) -> list[dict[str, Any]]:
              **{k: i.details.get(k) for k in present}} for i in ex.items]
 
 
-def badge(label: str) -> str:
-    """標註徽章（Streamlit Markdown `:color-badge[...]`）；不在 BADGE_COLORS 的標籤用灰色。"""
-    return f":{BADGE_COLORS.get(label, 'gray')}-badge[{md_escape(label)}]"
+def color_terms(text: str, orig: set[str], expansion: set[str]) -> str:
+    """商品原文高亮（T03-03）：逐字呼叫 analyze()，有 token 是原 query 詞 → 藍，否則是擴展詞 → 橘。
 
-
-def normalize_query(text: str) -> str:
-    """比對 WANDS query 用：去頭尾與多餘空白、轉小寫（不是斷詞，斷詞一律走 analyze）。"""
-    return " ".join(text.split()).lower()
-
-
-# ---------- 轉接層（QE 方法；介面對齊 B 分支 38526d2，見 plans/T03-demo.md §4） ----------
-
-def normalize_dist(weights: dict[str, float]) -> dict[str, float]:
-    """去掉非正權重後正規化為總和 1（暫代品用；B 的 `llm.normalize_weights` 另有 6 位小數與 top-N）。"""
-    positive = {t: float(w) for t, w in weights.items() if w > 0}
-    total = sum(positive.values())
-    return {t: w / total for t, w in sorted(positive.items())} if total > 0 else {}
-
-
-def _render_prompt(template: str, query: str) -> str:
-    """同 B 的 `llm.render_prompt`：去掉 `#` 開頭的註解行，代入 `{query}`。"""
-    body = "\n".join(line for line in template.splitlines() if not line.startswith("#")).strip()
-    return body.replace("{query}", query)
-
-
-@dataclass(frozen=True)
-class _MockResponse:
-    text: str
-
-
-class _FakeMockLLMClient:
-    """B 的 `llm.MockLLMClient` 暫代品：`from_fixture(path)`、`generate(model, prompt, params)` → 有 `.text` 的回應。"""
-
-    def __init__(self, responses: dict[str, str], default_response: str = "") -> None:
-        self.responses = dict(responses)
-        self.default_response = default_response
-        self.calls: list[tuple[str, str]] = []
-
-    @classmethod
-    def from_fixture(cls, path: Path | str) -> "_FakeMockLLMClient":
-        return cls(json.loads(Path(path).read_text(encoding="utf-8")).get("responses", {}))
-
-    def generate(self, model: str, prompt: str, params: dict[str, Any] | None = None) -> _MockResponse:
-        self.calls.append((model, prompt))
-        if prompt in self.responses:  # 與 B 相同：完全相符優先，否則 key 為 prompt 的子字串
-            return _MockResponse(self.responses[prompt])
-        for key, text in self.responses.items():
-            if key in prompt:
-                return _MockResponse(text)
-        return _MockResponse(self.default_response)
-
-
-class _FakeRocchioExpander:
-    """B 的 `prf.RocchioExpander` 暫代品（CONTRACTS §8：expansion = orig）。"""
-
-    def __init__(self, engine: Any) -> None:
-        self.engine = engine
-
-    @classmethod
-    def from_config(cls, engine: Any, cfg: Config) -> "_FakeRocchioExpander":
-        return cls(engine)
-
-    def expand(self, query: str, *, nonrel_docids: tuple[str, ...] = ()) -> tuple[dict[str, float], dict[str, float]]:
-        orig = normalize_dist(dict(Counter(api.analyze(query))))
-        return orig, dict(orig)
-
-
-class FakeB:
-    """成員 B 尚未 merge 時的暫代品（`[demo] qe_impl = "fake"`）；方法名稱與簽名同 `RealB`。"""
-
-    @staticmethod
-    def rocchio_expander(engine: Any, cfg: Config) -> Any:
-        return _FakeRocchioExpander.from_config(engine, cfg)
-
-    @staticmethod
-    def load_expansions_jsonl(path: Path | str, *, expected_analyzer_ver: str | None = None) -> list[dict[str, Any]]:
-        """同 B 的 `qe.load_expansions_jsonl`：拒讀 `llm_demo` 路徑、null qid 與 analyzer_ver 不符的紀錄。"""
-        path = Path(path)
-        if "llm_demo" in path.parts:
-            raise ValueError(f"評估用擴展檔不得指向 demo 快取：{path}")
-        records = []
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
-                continue
-            rec = json.loads(line)
-            if rec.get("qid") is None:
-                raise ValueError(f"{path}:{n} 的 qid 為 null（demo 專用紀錄）")
-            ver = (rec.get("meta") or {}).get("analyzer_ver")
-            if expected_analyzer_ver is not None and ver != expected_analyzer_ver:
-                raise ValueError(f"{path}:{n} 的 analyzer_ver {ver!r} 與 {expected_analyzer_ver!r} 不符，擴展檔已失效")
-            records.append(rec)
-        return records
-
-    @staticmethod
-    def compose(orig: dict[str, float], expansion: dict[str, float], lam: float) -> dict[str, float]:
-        """同 B 的 `qe.compose`：final = λ·orig + (1−λ)·expansion；任一邊為空時回傳另一邊。"""
-        if isinstance(lam, bool) or not isinstance(lam, (int, float)) or not 0.0 <= lam <= 1.0:
-            raise ValueError(f"lam 必須在 [0, 1]：{lam!r}")
-        orig = {t: float(w) for t, w in orig.items() if w > 0}
-        expansion = {t: float(w) for t, w in expansion.items() if w > 0}
-        if not expansion or not orig:
-            return dict(sorted((orig or expansion).items()))
-        merged = {t: lam * orig.get(t, 0.0) + (1 - lam) * expansion.get(t, 0.0) for t in set(orig) | set(expansion)}
-        return dict(sorted((t, w) for t, w in merged.items() if w > 0))
-
-    @staticmethod
-    def mock_llm_client(path: Path | str) -> Any:
-        return _FakeMockLLMClient.from_fixture(path)
-
-    @staticmethod
-    def expand_query_live_for_demo(query: str, client: Any, *, model: str, prompt_template: str,
-                                   prompt_ver: str = "v1", demo_cache_dir: Path | str = "output/cache/llm_demo",
-                                   params: dict[str, Any] | None = None, keywords_weight: float = 0.6,
-                                   top_n: int | None = None, max_retries: int = 1) -> dict[str, Any]:
-        """同 B 的 `llm.expand_query_live_for_demo` 簽名；回傳 CONTRACTS §3 紀錄（qid=None）。
-
-        暫代的後處理：expansion = 對 raw 呼叫一次 analyze() 後正規化（與 fixture 的 llm 擴展檔一致）；
-        B 的版本另將 keywords／pseudo_doc 分開後以 keywords_weight 混合。
-        """
-        raw = client.generate(model, _render_prompt(prompt_template, query), params).text
-        return {"qid": None, "query": query, "method": "llm",
-                "orig": normalize_dist(dict(Counter(api.analyze(query)))),
-                "expansion": normalize_dist(dict(Counter(api.analyze(raw)))), "raw": raw,
-                "meta": {"analyzer_ver": api.analyzer_ver(), "params": dict(params or {}), "model": model,
-                         "prompt_ver": prompt_ver}}
-
-
-class RealB:
-    """成員 B 的實作（`[demo] qe_impl = "b"`；B 分支 38526d2 的寫法）。
-
-    **B 尚未 merge 進 main，`qe_ir.prf`／`qe_ir.qe`／`qe_ir.llm` 不存在，這條路徑目前無法執行**；
-    J2 時以 B 的真實作驗證（項目見 plans/T03-demo.md）。
+    依 API.md：對商品原文呼叫 analyze() 再與 query 的詞比對，不反過來分析 query 詞。
     """
-
-    @staticmethod
-    def rocchio_expander(engine: Any, cfg: Config) -> Any:
-        from qe_ir.prf import RocchioExpander
-
-        return RocchioExpander.from_config(engine, cfg)
-
-    @staticmethod
-    def load_expansions_jsonl(path: Path | str, *, expected_analyzer_ver: str | None = None) -> list[dict[str, Any]]:
-        from qe_ir.qe import load_expansions_jsonl
-
-        return load_expansions_jsonl(path, expected_analyzer_ver=expected_analyzer_ver)
-
-    @staticmethod
-    def compose(orig: dict[str, float], expansion: dict[str, float], lam: float) -> dict[str, float]:
-        from qe_ir.qe import compose
-
-        return compose(orig, expansion, lam)
-
-    @staticmethod
-    def mock_llm_client(path: Path | str) -> Any:
-        from qe_ir.llm import MockLLMClient
-
-        return MockLLMClient.from_fixture(path)
-
-    @staticmethod
-    def expand_query_live_for_demo(query: str, client: Any, **kwargs: Any) -> dict[str, Any]:
-        from qe_ir.llm import expand_query_live_for_demo
-
-        return expand_query_live_for_demo(query, client, **kwargs)
+    out = []
+    for word in text.split():
+        tokens = set(api.analyze(word))
+        color = ORIG_COLOR if tokens & orig else EXPANSION_COLOR if tokens & expansion else None
+        out.append(f":{color}[{md_escape(word)}]" if color else md_escape(word))
+    return " ".join(out)
 
 
-@dataclass(frozen=True)
-class Expansion:
-    """轉接層的統一輸出：`(orig, expansion)` 加上來源，供 composer 與畫面使用。"""
-
-    orig: dict[str, float]
-    expansion: dict[str, float]
-    source: str
+def query_terms(result: ColumnResult) -> tuple[set[str], set[str]]:
+    """(原 query 詞, 只出現在擴展的詞)；排序模型欄沒有擴展，原詞即 query 的詞。"""
+    orig = set(result.orig) if result.source is not None else set(result.query)
+    return orig, set(result.expansion) - orig
 
 
-class QEAdapter:
-    """Rocchio／LLM 欄的擴展：WANDS query 讀評估用擴展檔，自由輸入即時產生（Rocchio `expand()`、LLM）。
+def weights_markdown(result: ColumnResult, limit: int = 15) -> str:
+    """實際計分的加權 query（compose 後），依權重排序、原詞藍、擴展詞橘；超過 limit 詞時附總數。"""
+    orig, _ = query_terms(result)
+    items = sorted(result.query.items(), key=lambda kv: (-kv[1], kv[0]))
+    shown = [f":{ORIG_COLOR if t in orig else EXPANSION_COLOR}[{md_escape(t)}] {w:.3f}" for t, w in items[:limit]]
+    more = f"　…共 {len(items)} 詞" if len(items) > limit else ""
+    return "　".join(shown) + more
 
-    UI 與查詢服務只呼叫本類別，不直接 import B 的模組；實作由 `[demo] qe_impl` 選 FakeB 或 RealB。
-    """
 
-    def __init__(self, engine: Any, cfg: Config, settings: DemoSettings, b: Any | None = None) -> None:
-        self.engine = engine
-        self.cfg = cfg
-        self.settings = settings
-        self.b = b if b is not None else (RealB if settings.qe_impl == "b" else FakeB)
-        self.records: dict[str, dict[str, dict[str, Any]]] = {}
-        for method in QE_COLUMNS:
-            if method in settings.columns:
-                recs = self.b.load_expansions_jsonl(cfg.path("demo", f"{method}_expansion"),
-                                                    expected_analyzer_ver=engine.analyzer_ver)
-                self.records[method] = {str(r["qid"]): r for r in recs}
-        self._rocchio = self.b.rocchio_expander(engine, cfg) if "rocchio" in settings.columns else None
-        self._llm_client: Any = None
+def dot(label: str | None) -> str:
+    """卡片標題最前面的標註圓點；自由輸入（label = None）不顯示，未知標籤視同未標註。"""
+    return "" if label is None else LABEL_DOTS.get(label, LABEL_DOTS[UNJUDGED])
 
-    def lam(self, method: str) -> tuple[float, bool]:
-        """(λ, 是否來自 config)；`[qe] lambda_{method}` 缺值時暫用 DEFAULT_LAMBDA。"""
-        value = self.cfg.get("qe", f"lambda_{method}", None)
-        return (float(value), True) if value is not None else (DEFAULT_LAMBDA, False)
 
-    def compose(self, orig: dict[str, float], expansion: dict[str, float], lam: float) -> dict[str, float]:
-        return self.b.compose(orig, expansion, lam)
-
-    def _from_file(self, method: str, text: str, qid: str | None) -> Expansion | None:
-        """擴展檔中 qid 相同且 query 文字相同的紀錄（防止 fixture 擴展檔誤配到同 qid 的 WANDS query）。"""
-        rec = self.records.get(method, {}).get(qid) if qid is not None else None
-        if rec is None or normalize_query(rec["query"]) != normalize_query(text):
-            return None
-        return Expansion(dict(rec["orig"]), dict(rec["expansion"]), "擴展檔")
-
-    def rocchio(self, text: str, qid: str | None) -> Expansion:
-        found = self._from_file("rocchio", text, qid)
-        if found is not None:
-            return found
-        orig, expansion = self._rocchio.expand(text)
-        return Expansion(orig, expansion, "即時（stub：expansion = orig）" if self.settings.qe_impl == "fake" else "即時")
-
-    def llm(self, text: str, qid: str | None) -> Expansion:
-        found = self._from_file("llm", text, qid)
-        if found is not None:
-            return found
-        rec = self.b.expand_query_live_for_demo(text, self._client(), **self._llm_kwargs())
-        return Expansion(dict(rec["orig"]), dict(rec["expansion"]), "即時（Mock LLM）")
-
-    def _client(self) -> Any:
-        if self._llm_client is None:
-            self._llm_client = self.b.mock_llm_client(self.cfg.path("demo", "llm_mock_responses"))
-        return self._llm_client
-
-    def _llm_kwargs(self) -> dict[str, Any]:
-        return {"model": "mock", "prompt_template": "{query}", "prompt_ver": "mock"}
+def label_legend() -> str:
+    return "　".join(f"{d} {md_escape(label)}" for label, d in LABEL_DOTS.items())
 
 
 # ---------- 查詢服務 ----------
@@ -407,7 +239,7 @@ class SearchService:
             eval_kwargs: 傳給 B 的 `evaluate.evaluate_run`（binary_threshold、map_depth，取自 `[eval]`）。
             qe: Rocchio／LLM 欄的轉接層；欄位清單含 QE 欄時必須提供。
         """
-        if qe is None and any(c in QE_COLUMNS for c in settings.columns):
+        if qe is None and any(c in QE_COLUMNS for c in settings.names):
             raise ValueError("欄位清單含 rocchio／llm 時必須提供 QEAdapter")
         self.qe = qe
         self.engine = engine
@@ -438,7 +270,7 @@ class SearchService:
         grade_labels = {int(g): label for label, g in cfg.get("eval", "grade_map").items()}
         ecfg = evaluate.eval_settings(cfg)
         eval_kwargs = {"binary_threshold": int(ecfg["binary_threshold"]), "map_depth": int(ecfg["map_depth"])}
-        qe = QEAdapter(engine, cfg, settings) if any(c in QE_COLUMNS for c in settings.columns) else None
+        qe = QEAdapter(engine, cfg, settings) if any(c in QE_COLUMNS for c in settings.names) else None
         return cls(engine, queries, qrels, settings, int(cfg.get("output", "depth")), grade_labels, eval_kwargs, qe)
 
     def resolve_qid(self, text: str) -> str | None:
@@ -491,7 +323,13 @@ class SearchService:
             ranked = tuple(self.engine.search(query, name, k=self.depth)) if query else ()
             return ColumnResult(name, "ok", ranked, model=name, query=query)
         # QE 欄：轉接層取 (orig, expansion) → compose(λ) → 以 bm25 計分（與 baseline 對齊）
-        exp = self.qe.rocchio(text, qid) if name == "rocchio" else self.qe.llm(text, qid)
+        if name == "rocchio":
+            exp = self.qe.rocchio(text, qid)
+        else:
+            try:
+                exp = self.qe.llm(text, qid)
+            except LiveLLMError as exc:  # 只有這一欄失敗；其他欄照常
+                return ColumnResult(name, exc.kind, error=exc.message, source=self.qe.llm_source())
         lam, lam_from_config = self.qe.lam(name)
         final = self.qe.compose(exp.orig, exp.expansion, lam)
         ranked = tuple(self.engine.search(final, QE_MODEL, k=self.depth)) if final else ()
@@ -503,8 +341,8 @@ class SearchService:
         return self.engine.explain(result.query, docid, result.model)
 
     def search(self, text: str, qid: str | None) -> dict[str, ColumnResult]:
-        """依欄位清單逐欄計算（順序即畫面順序）。"""
-        return {name: self.column(name, text, qid) for name in self.settings.columns}
+        """計算欄位清單中的所有方法（含欄內可切換的），畫面再依目前顯示的方法取用。"""
+        return {name: self.column(name, text, qid) for name in self.settings.names}
 
 
 # ---------- UI（Streamlit） ----------
@@ -530,7 +368,7 @@ def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None
                  on_change=_on_select_query, args=(service.query_by_qid,))
     with st.form("query"):
         text = st.text_input("Query", key="query_text")
-        submitted = st.form_submit_button("搜尋")
+        submitted = st.form_submit_button("搜尋", on_click=_on_manual_submit)
     submitted = submitted or st.session_state.pop("select_submit", False)
     if submitted:  # 只有送出（或選取 WANDS query）才查詢；其他互動（展開卡片等）造成的 rerun 沿用 session_state 的結果
         st.session_state.pop("active", None)
@@ -545,20 +383,34 @@ def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None
     if active is None:
         return
     text, qid, results, ndcg = active
-    st.caption(f"「{md_escape(text)}」：" + (f"WANDS query（qid {qid}）" if qid is not None else "自由輸入"))
+    legend = f"　:{ORIG_COLOR}[原 query 詞]　:{EXPANSION_COLOR}[擴展詞]"
+    if qid is not None:
+        legend += f"　｜　{label_legend()}"
+    st.caption(f"「{md_escape(text)}」：" + (f"WANDS query（qid {qid}）" if qid is not None else "自由輸入") + legend)
     if qid is not None and not service.has_relevant(qid):
         st.caption("此 query 在 qrels 中沒有任何相關文件，nDCG@10 一律為 0")
 
-    for col, name in zip(st.columns(len(settings.columns), border=True), settings.columns):
+    containers = st.columns(len(settings.columns), border=True)
+    shown = []  # 目前顯示的方法（每欄一個）；跨欄名次與 nDCG 只看這幾欄
+    for i, (col, options) in enumerate(zip(containers, settings.columns)):
+        with col:
+            if len(options) > 1:  # 欄內切換：只換顯示的結果，不重新查詢
+                shown.append(st.selectbox("排序模型", options, key=f"column_{i}", format_func=COLUMN_LABELS.get))
+            else:
+                shown.append(options[0])
+    shown_results = {name: results[name] for name in shown}
+    for col, name in zip(containers, shown):
         with col:
             st.subheader(COLUMN_LABELS[name])
             r = results[name]
-            if r.source is not None:
+            if r.source is not None and r.status == "ok":
                 lam = f"λ = {r.lam:g}" if r.lam_from_config else f"λ 未定（暫用 {r.lam:g}）"
                 st.caption(f"來源：{md_escape(r.source)}　{lam}")
+            if r.status == "ok" and r.query:
+                st.caption(weights_markdown(r))
             if name in ndcg:
                 st.markdown(f"**nDCG@10** {ndcg[name]:.4f}")
-            _render_column(st, service, results, name, qid)
+            _render_column(st, service, shown_results, name, qid)
 
 
 def _render_explain(st: Any, ex: api.Explanation, score: float) -> None:
@@ -573,6 +425,13 @@ def _render_explain(st: Any, ex: api.Explanation, score: float) -> None:
         st.caption("BM25F-a 先合併各欄位 tf 再飽和，各欄位的貢獻依其對 tf̃ 的比例分配（API.md `explain`）")
 
 
+def _on_manual_submit() -> None:
+    """手動送出：下拉選單重設為未選取，下一次選取任何 WANDS query（包括剛才選過的）都會觸發查詢。"""
+    import streamlit as st
+
+    st.session_state["wands_qid"] = None
+
+
 def _on_select_query(query_by_qid: dict[str, str]) -> None:
     """選取 WANDS query：把文字填入輸入框並立即查詢（輸入框之後仍可自由修改）。"""
     import streamlit as st
@@ -585,31 +444,33 @@ def _on_select_query(query_by_qid: dict[str, str]) -> None:
 
 def _render_column(st: Any, service: SearchService, results: dict[str, ColumnResult], name: str,
                    qid: str | None) -> None:
-    """一欄的卡片：標題為「#名次 商品名」與分數；展開看原始欄位；卡片下方為標註徽章與其他欄的名次。"""
+    """一欄的卡片：標題為「標註圓點 #名次 商品名 · 分數」；展開看原始欄位、其他欄的名次與分數拆解。
+
+    results 只含目前顯示的欄，跨欄名次依此計算。
+    """
     result = results[name]
     if result.status == "pending":
         st.caption("尚未實作")
         return
-    if result.status == "error":
-        st.error(result.error or "失敗")
+    if result.status in FAILED:
+        what = "逾時" if result.status == "timeout" else "失敗"
+        st.error(f"{COLUMN_LABELS[name]} {what}：{result.error or ''}", icon="⚠️")
+        st.caption("其他欄不受影響；再按一次「搜尋」重試。失敗的結果不寫入任何快取。")
         return
     if not result.ranked:
         st.info("無結果")
         return
+    orig, expansion = query_terms(result)
     for rank, (docid, score) in enumerate(result.ranked[:service.settings.top_k], 1):
         doc = service.engine.doc(docid)
-        with st.expander(f"#{rank}　{md_escape(doc['name'])}　·　{score:.4f}"):
+        mark = dot(service.label(qid, docid))
+        title = f"#{rank}　{color_terms(doc['name'], orig, expansion)}　·　{score:.4f}"
+        with st.expander(f"{mark} {title}" if mark else title):
             st.markdown(f"**class**：{md_escape(doc['class'])}  \n**category**：{md_escape(doc['category'])}")
-            st.markdown(md_escape(doc["description"]))
-            st.caption(f"docid {docid}")
+            st.markdown(md_escape(doc["description"]) if doc["description"].strip() else "（無描述）")
+            others = format_cross_ranks(cross_ranks(docid, results, exclude=name))
+            st.caption(f"docid {docid}" + (f"　｜　其他欄：{others}" if others else ""))
             _render_explain(st, service.explain(result, docid), score)
-        label = service.label(qid, docid)
-        footer = [badge(label)] if label is not None else []
-        others = format_cross_ranks(cross_ranks(docid, results, exclude=name))
-        if others:
-            footer.append(others)
-        if footer:
-            st.caption("　".join(footer))
 
 
 # ---------- 子命令 ----------

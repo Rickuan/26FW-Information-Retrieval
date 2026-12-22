@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import importlib.util
-import json
 from collections import Counter
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,9 +17,11 @@ sys.path.insert(0, str(SRC))
 
 from qe_ir import api, web
 from qe_ir.config import ConfigError
-from qe_ir.testing import fixture_path, load_expansions, load_qrels, load_queries
+from qe_ir.testing import load_qrels, load_queries
 
-STUB = {"engine": "stub"}
+# 測試一律把 demo 快取寫到暫存目錄（含 llm_demo 層），不碰 output/cache/
+_TMP = tempfile.TemporaryDirectory()
+STUB = {"engine": "stub", "llm_demo_cache_dir": str(Path(_TMP.name) / "llm_demo")}
 
 
 def stub_config(**overrides):
@@ -31,18 +32,43 @@ def stub_config(**overrides):
 class SettingsTest(unittest.TestCase):
     def test_repo_defaults(self) -> None:
         s = web.load_settings(web.demo_config(use_local=False))
-        self.assertEqual(s.columns, ("bm25", "bm25f_b", "rocchio", "llm"))
+        self.assertEqual(s.columns, (("bm25", "bm25f_b"), ("rocchio",), ("llm",)))
+        self.assertEqual(s.names, ("bm25", "bm25f_b", "rocchio", "llm"))
         self.assertEqual((s.engine, s.top_k), ("index", 10))
 
     def test_invalid_values(self) -> None:
         bad = [{"engine": "lucene"}, {"columns": []}, {"columns": ["bm25", "bm99"]},
-               {"columns": ["bm25", "bm25"]}, {"columns": "bm25"}, {"top_k": 0}, {"top_k": True}]
+               {"columns": ["bm25", "bm25"]}, {"columns": "bm25"}, {"top_k": 0}, {"top_k": True},
+               {"columns": [["bm25", "bm25f_b"], "bm25"]},      # 欄內與其他欄重複
+               {"columns": [["bm25", "rocchio"], "llm"]},      # 可切換的欄只能放排序模型
+               {"columns": [[], "llm"]}, {"columns": [["bm25", 3]]}]
         for override in bad:
             with self.subTest(override=override), self.assertRaises(ConfigError):
                 web.load_settings(stub_config(**override))
 
     def test_normalize_query(self) -> None:
         self.assertEqual(web.normalize_query("  Red   SOFA "), "red sofa")
+
+    def test_llm_timeout_setting(self) -> None:
+        self.assertEqual(web.load_settings(stub_config()).llm_timeout_s, 15.0)
+        for bad in (0, -1, True, "15"):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                web.load_settings(stub_config(llm_timeout_s=bad))
+
+    def test_color_terms(self) -> None:
+        # 逐字 analyze：Sofas → sofa（原詞，藍）、Couch → couch（擴展詞，橘）、其他不上色；原文照樣跳脫
+        self.assertEqual(web.color_terms("Red Sofas & Couch*", {"sofa"}, {"couch", "red"}),
+                         ":orange[Red] :blue[Sofas] & :orange[Couch\\*]")
+        self.assertEqual(web.color_terms("chair", set(), set()), "chair")
+
+    def test_query_terms_and_weights(self) -> None:
+        r = web.ColumnResult("llm", "ok", model="bm25", query={"sofa": 0.6, "couch": 0.3, "red": 0.1},
+                             orig={"sofa": 0.5, "red": 0.5}, expansion={"couch": 0.7, "sofa": 0.3}, source="擴展檔", lam=0.5)
+        self.assertEqual(web.query_terms(r), ({"sofa", "red"}, {"couch"}))
+        self.assertEqual(web.weights_markdown(r), ":blue[sofa] 0.600　:orange[couch] 0.300　:blue[red] 0.100")
+        self.assertTrue(web.weights_markdown(r, limit=1).endswith("　…共 3 詞"))
+        base = web.ColumnResult("bm25", "ok", model="bm25", query={"sofa": 1.0})
+        self.assertEqual(web.query_terms(base), ({"sofa"}, set()))
 
     def test_md_escape(self) -> None:
         self.assertEqual(web.md_escape("a*b_$5 [x]"), "a\\*b\\_\\$5 \\[x\\]")
@@ -67,125 +93,6 @@ class CrossRanksTest(unittest.TestCase):
         self.assertEqual(web.cross_ranks("a", res, exclude="bm25"), [("bm25f_b", "#3"), ("llm", "✕")])
         self.assertEqual(web.cross_ranks("c", res, exclude="bm25f_b"), [("bm25", "—"), ("llm", "✕")])
         self.assertEqual(web.format_cross_ranks(web.cross_ranks("c", res, exclude="bm25f_b")), "BM25 —｜LLM ✕")
-
-
-class FakeBTest(unittest.TestCase):
-    """暫代品與 B 分支 38526d2 的 compose／load_expansions_jsonl 行為一致（邊界條件）。"""
-
-    def test_compose(self) -> None:
-        c = web.FakeB.compose
-        self.assertEqual(c({"a": 0.5, "b": 0.5}, {"b": 0.5, "c": 0.5}, 0.6), {"a": 0.3, "b": 0.5, "c": 0.2})
-        self.assertEqual(c({"a": 1.0}, {}, 0.3), {"a": 1.0})
-        self.assertEqual(c({}, {"c": 1.0}, 0.3), {"c": 1.0})
-        self.assertEqual(c({}, {}, 0.3), {})
-        for bad in (-0.1, 1.5, True):
-            with self.subTest(lam=bad), self.assertRaises(ValueError):
-                c({"a": 1.0}, {"b": 1.0}, bad)
-
-    def test_load_expansions_guards(self) -> None:
-        import tempfile
-
-        good = {"qid": "1", "query": "q", "method": "rocchio", "orig": {}, "expansion": {},
-                "meta": {"analyzer_ver": "v1"}}
-        with tempfile.TemporaryDirectory() as tmp:
-            demo = Path(tmp) / "llm_demo" / "x.jsonl"
-            demo.parent.mkdir()
-            demo.write_text(json.dumps(good) + "\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                web.FakeB.load_expansions_jsonl(demo)
-            path = Path(tmp) / "x.jsonl"
-            path.write_text(json.dumps(good) + "\n\n", encoding="utf-8")
-            self.assertEqual(len(web.FakeB.load_expansions_jsonl(path, expected_analyzer_ver="v1")), 1)
-            with self.assertRaises(ValueError):
-                web.FakeB.load_expansions_jsonl(path, expected_analyzer_ver="v2")
-            path.write_text(json.dumps({**good, "qid": None}) + "\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                web.FakeB.load_expansions_jsonl(path)
-
-    def test_mock_client_and_live_record(self) -> None:
-        client = web.FakeB.mock_llm_client(fixture_path("llm", "mock_responses.json"))
-        rec = web.FakeB.expand_query_live_for_demo("red sofa", client, model="mock", prompt_template="{query}")
-        expected = {e["query"]: e for e in load_expansions("llm")}["red sofa"]
-        self.assertEqual((rec["qid"], rec["raw"]), (None, expected["raw"]))
-        for key in ("orig", "expansion"):
-            self.assertEqual(rec[key].keys(), expected[key].keys())
-            self.assertAlmostEqual(sum(rec[key].values()), 1.0)
-        rec = web.FakeB.expand_query_live_for_demo("ottoman", client, model="mock", prompt_template="{query}")
-        self.assertEqual(rec["expansion"], {})  # 沒有固定回應 → 空擴展（compose 退回 orig）
-
-
-class QEAdapterTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.service = web.SearchService.from_config(stub_config())
-        cls.qe = cls.service.qe
-
-    def test_wands_query_reads_expansion_file(self) -> None:
-        for method in ("rocchio", "llm"):
-            for rec in load_expansions(method):
-                with self.subTest(method=method, qid=rec["qid"]):
-                    exp = getattr(self.qe, method)(rec["query"], rec["qid"])
-                    self.assertEqual((exp.orig, exp.expansion, exp.source), (rec["orig"], rec["expansion"], "擴展檔"))
-
-    def test_same_qid_different_text_is_not_matched(self) -> None:
-        # fixture 擴展檔 qid 0 = "red sofa"；同 qid 但文字不同（如 WANDS qid 0 "salon chair"）不可誤配
-        exp = self.qe.rocchio("salon chair", "0")
-        self.assertNotEqual(exp.source, "擴展檔")
-
-    def test_free_text_goes_live(self) -> None:
-        exp = self.qe.rocchio("red velvet sofa", None)
-        self.assertTrue(exp.source.startswith("即時"))
-        self.assertEqual(exp.expansion, exp.orig)  # stub：expansion = orig
-        self.assertAlmostEqual(sum(exp.orig.values()), 1.0)
-        exp = self.qe.llm("red sofa", None)
-        self.assertEqual(exp.source, "即時（Mock LLM）")
-        self.assertIn("couch", exp.expansion)
-
-    def test_lambda_from_config(self) -> None:
-        self.assertEqual(self.qe.lam("rocchio"), (0.5, False))  # main 的 config 尚無 [qe] lambda_*
-        cfg = stub_config()
-        cfg.data["qe"]["lambda_rocchio"] = 0.6
-        qe = web.QEAdapter(self.service.engine, cfg, web.load_settings(cfg))
-        self.assertEqual(qe.lam("rocchio"), (0.6, True))
-
-    def test_qe_column_scores_composed_query_with_bm25(self) -> None:
-        r = self.service.column("rocchio", "red sofa", "0")
-        rec = {e["qid"]: e for e in load_expansions("rocchio")}["0"]
-        final = web.FakeB.compose(rec["orig"], rec["expansion"], 0.5)
-        self.assertEqual((r.model, r.query, r.lam_from_config), ("bm25", final, False))
-        self.assertEqual(list(r.ranked), self.service.engine.search(final, "bm25", k=1000))
-
-    def test_service_requires_adapter_for_qe_columns(self) -> None:
-        s = self.service
-        with self.assertRaises(ValueError):
-            web.SearchService(s.engine, s.queries, s.qrels, s.settings, s.depth, s.grade_labels)
-
-    def test_invalid_impl_settings(self) -> None:
-        for override in ({"qe_impl": "c"}, {"llm": "gpt"}):
-            with self.subTest(override=override), self.assertRaises(ConfigError):
-                web.load_settings(stub_config(**override))
-
-
-@unittest.skipUnless(importlib.util.find_spec("qe_ir.prf") and importlib.util.find_spec("qe_ir.llm"),
-                     "B 的 prf／qe／llm 尚未 merge 進 main（J2 時自動執行）")
-class RealBTest(unittest.TestCase):
-    """J2：`qe_impl = "b"` 以 B 的實作跑與 FakeB 相同的流程（fixture + stub 引擎 + Mock LLM）。"""
-
-    def test_real_b_end_to_end(self) -> None:
-        service = web.SearchService.from_config(stub_config(qe_impl="b"))
-        self.assertIs(service.qe.b, web.RealB)
-        for q in load_queries():
-            results = service.search(q["query"], q["qid"])
-            for col in ("rocchio", "llm"):
-                with self.subTest(qid=q["qid"], col=col):
-                    r = results[col]
-                    self.assertEqual((r.status, r.source), ("ok", "擴展檔"))
-                    self.assertEqual(r.query, web.RealB.compose(r.orig, r.expansion, r.lam))
-        r = service.column("rocchio", "red velvet sofa", None)
-        self.assertEqual(r.status, "ok")
-        self.assertAlmostEqual(sum(r.expansion.values()), 1.0, places=5)
-        r = service.column("llm", "red sofa", None)
-        self.assertIn("couch", r.expansion)
 
 
 class SearchServiceTest(unittest.TestCase):
@@ -276,11 +183,10 @@ class SearchServiceTest(unittest.TestCase):
         ndcg.assert_called_once()
         self.assertEqual(ndcg.call_args.args[1], load_queries()[0]["qid"])
 
-    def test_badge(self) -> None:
-        self.assertEqual(web.badge("Exact"), ":green-badge[Exact]")
-        self.assertEqual(web.badge("Partial"), ":orange-badge[Partial]")
-        self.assertEqual(web.badge("Irrelevant"), ":red-badge[Irrelevant]")
-        self.assertEqual(web.badge(web.UNJUDGED), ":gray-badge[未標註]")
+    def test_dot(self) -> None:
+        self.assertEqual([web.dot(x) for x in ("Exact", "Partial", "Irrelevant", web.UNJUDGED)], ["🟢", "🟠", "🔴", "⚪"])
+        self.assertEqual(web.dot(None), "")  # 自由輸入不顯示
+        self.assertEqual(web.label_legend(), "🟢 Exact　🟠 Partial　🔴 Irrelevant　⚪ 未標註")
 
     def test_resolve_qid(self) -> None:
         self.assertEqual(self.service.resolve_qid("red sofa"), "0")
@@ -316,6 +222,13 @@ class RunCommandTest(unittest.TestCase):
                 mock.patch.object(web.subprocess, "call") as call:
             self.assertEqual(web.run(argparse.Namespace(port=None)), 2)
         call.assert_not_called()
+
+
+def demo_qe_mock(failures: dict):
+    from qe_ir import demo_qe
+
+    return demo_qe.FakeB.mock_llm_client(Path(SRC).parent / "fixtures" / "llm" / "mock_responses.json",
+                                         failures=failures)
 
 
 def _page(src: str, overrides: dict) -> None:
@@ -357,33 +270,74 @@ class PageTest(unittest.TestCase):
     def test_columns_follow_config(self) -> None:
         at = self.search(self.page(), "red sofa")
         self.assertFalse(at.exception)
-        self.assertEqual([h.value for h in at.subheader], ["BM25", "BM25F-b", "Rocchio", "LLM"])
+        self.assertEqual([h.value for h in at.subheader], ["BM25", "Rocchio", "LLM"])
+        self.assertEqual(at.selectbox(key="column_0").value, "bm25")  # 預設 BM25
         self.assertIn("qid 0", at.caption[0].value)
 
         at = self.search(self.page(columns=["bm25", "llm", "vsm"]), "chair")
         self.assertEqual([h.value for h in at.subheader], ["BM25", "LLM", "VSM"])
+        self.assertEqual(len(at.selectbox), 1)  # 沒有可切換的欄 → 只有 WANDS 下拉選單
         self.assertIn("自由輸入", at.caption[0].value)
 
         at = self.search(self.page(), "red $5 *sofa*")
         self.assertIn("red \\$5 \\*sofa\\*", at.caption[0].value)
 
+    def test_switch_first_column_without_requery(self) -> None:
+        at = self.search(self.page(), "red sofa")
+        service = web.SearchService.from_config(stub_config())
+        results = service.search("red sofa", "0")
+        with mock.patch.object(web.SearchService, "search", side_effect=AssertionError("不應重新查詢")):
+            at.selectbox(key="column_0").select("bm25f_b").run()
+        self.assertFalse(at.exception)
+        self.assertEqual([h.value for h in at.subheader], ["BM25F-b", "Rocchio", "LLM"])
+        bm25f = results["bm25f_b"].ranked
+        self.assertTrue(at.columns[0].expander[0].label.split("#1")[1].strip().endswith(f"{bm25f[0][1]:.4f}"))
+        ndcg = service.ndcg10(results, "0")
+        self.assertIn(f"**nDCG@10** {ndcg['bm25f_b']:.4f}", [m.value for m in at.columns[0].markdown])
+        # Rocchio、LLM 仍以 BM25 計分，結果不變；跨欄名次改看目前顯示的 BM25F-b
+        self.assertEqual(at.columns[1].caption[1].value, web.weights_markdown(results["rocchio"]))
+        card = at.columns[1].expander[0]
+        rocchio_top = results["rocchio"].ranked[0][0]
+        rank = [d for d, _ in bm25f].index(rocchio_top) + 1
+        others = [c.value for c in card.caption if "其他欄" in c.value][0]
+        self.assertIn(f"其他欄：BM25F-b #{rank}｜LLM #", others)
+        self.assertNotIn("BM25 #", others)
+
+    def test_service_marks_failed_llm_column(self) -> None:
+        service = web.SearchService.from_config(stub_config())
+        service.qe._llm_client = demo_qe_mock({"red velvet": [TimeoutError("slow")]})
+        results = service.search("red velvet", None)
+        self.assertEqual({c: r.status for c, r in results.items()},
+                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "llm": "timeout"})
+        self.assertIn("TimeoutError", results["llm"].error)
+        docid = results["bm25"].ranked[0][0]
+        self.assertEqual(web.cross_ranks(docid, results, "bm25")[-1], ("llm", "✕"))
+
     def test_cards_and_cross_ranks(self) -> None:
         at = self.search(self.page(top_k=3), "red sofa")
         self.assertFalse(at.exception)
         service = web.SearchService.from_config(stub_config())
-        bm25 = service.engine.search_text("red sofa", "bm25", k=3)
-        bm25f = [d for d, _ in service.engine.search_text("red sofa", "bm25f_b", k=1000)]
+        results = service.search("red sofa", "0")
+        bm25 = results["bm25"].ranked[:3]
         cards = at.columns[0].expander
         self.assertEqual(len(cards), 3)
         for rank, (card, (docid, score)) in enumerate(zip(cards, bm25), 1):
-            self.assertTrue(card.label.startswith(f"#{rank}"))
-            self.assertIn(f"{score:.4f}", card.label)
-        captions = [c.value for c in at.columns[0].caption]  # 第 4 步起卡片下方為「徽章　跨欄名次」
-        self.assertTrue(any(f"BM25F-b #{bm25f.index(bm25[0][0]) + 1}｜" in c for c in captions), captions)
-        rocchio = [d for d, _ in service.search("red sofa", "0")["rocchio"].ranked]
-        expected = f"Rocchio #{rocchio.index(bm25[0][0]) + 1}" if bm25[0][0] in rocchio else "Rocchio —"
-        self.assertTrue(any(expected in c for c in captions), captions)
+            with self.subTest(docid=docid):
+                self.assertIn(f"#{rank}　", card.label)
+                self.assertTrue(card.label.endswith(f"{score:.4f}"))
+                expected = web.format_cross_ranks(web.cross_ranks(
+                    docid, {n: results[n] for n in ("bm25", "rocchio", "llm")}, exclude="bm25"))
+                self.assertIn(f"docid {docid}　｜　其他欄：{expected}", [c.value for c in card.caption])
+                self.assertNotIn("BM25F-b", expected)  # 未顯示的方法不列入跨欄名次
+        # 跨欄名次只在卡片展開的內容裡，不在卡片下方
+        outside = [c.value for c in at.columns[0].caption if "其他欄" in c.value]
+        self.assertEqual(len(outside), len(cards))  # 欄的 caption 只有卡片內那幾行
         self.assertEqual(len(at.columns[2].expander), 3)
+
+    def test_empty_description(self) -> None:
+        at = self.search(self.page(top_k=1), "red sofa")  # BM25 #1 是 docid 25，description 為空
+        card = at.columns[0].expander[0]
+        self.assertIn("（無描述）", [m.value for m in card.markdown])
 
     def test_select_wands_query_searches_with_labels_and_ndcg(self) -> None:
         at = self.page()
@@ -394,24 +348,42 @@ class PageTest(unittest.TestCase):
         service = web.SearchService.from_config(stub_config())
         results = service.search("red sofa", "0")
         ndcg = service.ndcg10(results, "0")
-        for i, col in enumerate(["bm25", "bm25f_b", "rocchio", "llm"]):
+        self.assertIn("🟢 Exact　🟠 Partial　🔴 Irrelevant　⚪ 未標註", at.caption[0].value)
+        for i, col in enumerate(["bm25", "rocchio", "llm"]):
             self.assertEqual([m.value for m in at.columns[i].markdown if "nDCG@10" in m.value],
                              [f"**nDCG@10** {ndcg[col]:.4f}"])
-            footers = [c.value for c in at.columns[i].caption if "badge[" in c.value]
-            expected = [web.badge(service.label("0", d)) for d, _ in results[col].ranked[:10]]
-            self.assertEqual([f.split("　")[0] for f in footers], expected)
-        self.assertEqual(at.columns[2].caption[0].value, "來源：擴展檔　λ 未定（暫用 0.5）")
+            dots = [card.label.split(" ")[0] for card in at.columns[i].expander]
+            self.assertEqual(dots, [web.dot(service.label("0", d)) for d, _ in results[col].ranked[:10]])
+        self.assertEqual(at.columns[1].caption[0].value, "來源：擴展檔　λ 未定（暫用 0.5）")
+        self.assertFalse([c for c in at.caption if "badge[" in c.value])  # 不再有獨立徽章
+
+    def test_select_after_free_text_submit_searches_again(self) -> None:
+        # bug：選過 WANDS query 後改成自由輸入並送出，再選同一個 query 不會觸發查詢（下拉選單的值沒變）
+        at = self.page()
+        at.selectbox(key="wands_qid").select("0").run()
+        self.assertIn("qid 0", at.caption[0].value)
+        at = self.search(at, "big red sofa")
+        self.assertIn("自由輸入", at.caption[0].value)
+        self.assertIsNone(at.selectbox(key="wands_qid").value)  # 手動送出後下拉選單重設為未選取
+        at.selectbox(key="wands_qid").select("0").run()
+        self.assertFalse(at.exception)
+        self.assertIn("qid 0", at.caption[0].value)
+        self.assertEqual(at.text_input(key="query_text").value, "red sofa")
+        at = self.search(at, "big red sofa")
+        at.selectbox(key="wands_qid").select("3").run()
+        self.assertIn("qid 3", at.caption[0].value)
 
     def test_free_text_has_no_labels_or_ndcg(self) -> None:
         at = self.search(self.page(), "red velvet")
         self.assertFalse([m for m in at.markdown if "nDCG" in m.value])
-        self.assertFalse([c for c in at.caption if "badge[" in c.value])
+        self.assertTrue(all(card.label.startswith("#") for card in at.expander))  # 沒有標註圓點
+        self.assertNotIn("🟢", at.caption[0].value)
 
     def test_card_shows_explain_table(self) -> None:
         at = self.search(self.page(top_k=2), "red sofa")
         service = web.SearchService.from_config(stub_config())
         results = service.search("red sofa", "0")
-        for i, col in enumerate(["bm25", "bm25f_b"]):
+        for i, col in enumerate(["bm25", "rocchio"]):
             cards = at.columns[i].expander
             for card, (docid, score) in zip(cards, results[col].ranked[:2]):
                 with self.subTest(col=col, docid=docid):
@@ -433,6 +405,28 @@ class PageTest(unittest.TestCase):
 
     def page_cards(self, text: str):
         return web.SearchService.from_config(stub_config()).engine.search_text(text, "bm25", k=10)
+
+    def test_llm_failure_only_affects_llm_column(self) -> None:
+        # qe_impl = fake 沒有即時 LLM：llm = live 時自由輸入的 LLM 欄必定失敗（UI 端的真實失敗路徑）
+        at = self.search(self.page(llm="live"), "red velvet sofa")
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.error), 1)
+        self.assertEqual(len(at.columns[2].error), 1)
+        self.assertIn("沒有即時 LLM", at.columns[2].error[0].value)
+        for i in range(2):
+            self.assertGreater(len(at.columns[i].expander), 0)
+        others = [c.value for c in at.columns[0].caption if "其他欄" in c.value]
+        self.assertTrue(others and all(c.endswith("LLM ✕") for c in others), others)
+
+    def test_highlight_and_weights_on_page(self) -> None:
+        at = self.search(self.page(), "big red sofa")  # 自由輸入（非 fixture query）→ Mock LLM 擴展（couch…）
+        llm = at.columns[2]
+        self.assertTrue(llm.caption[0].value.startswith("來源：即時（Mock LLM）"))
+        weights = [c.value for c in llm.caption if ":blue[" in c.value][0]
+        self.assertIn(":blue[sofa]", weights)
+        self.assertIn(":orange[couch]", weights)
+        self.assertIn(":blue[", llm.expander[0].label)
+        self.assertNotIn(":orange[", at.columns[0].expander[0].label)  # 排序模型欄沒有擴展詞
 
     def test_empty_query_warns(self) -> None:
         at = self.search(self.page(), "   ")

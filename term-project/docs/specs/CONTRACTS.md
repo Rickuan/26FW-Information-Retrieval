@@ -52,6 +52,7 @@ term-project/
 | `src/qe_ir/verify.py` | A | Pyserini 索引與比對、baseline 健全性檢查 | T02-06、T02-07 |
 | `src/qe_ir/rank_experiments.py` | A | 模型比較主表、效率、欄位／stemming 消融、5-fold CV、k1/b 敏感度 | T04-01、T04-04～T04-08 |
 | `src/qe_ir/web.py` | A | Web demo | T03-01～T03-06 |
+| `src/qe_ir/demo_qe.py` | A | Web demo 的 QE 轉接層（Rocchio／LLM 欄的擴展來源；B merge 前的暫代品與 B 實作的切換） | T03-01 |
 | `src/qe_ir/reproduce.py` | A | `reproduce` 子命令：只呼叫各模組的公開函式串成完整流程 | T08-02 |
 | `src/qe_ir/llm.py` | B | LLM client、正式快取、批次生成、後處理、demo 用不走快取的介面 | T05-01～T05-03、T05-08、T05-13 |
 | `src/qe_ir/prf.py` | B | Rocchio、RM3 | T05-05、T05-06 |
