@@ -17,9 +17,11 @@ T02-03（plans/T02-ranking.md §3）：正式引擎 `RankEngine`。
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -45,6 +47,7 @@ class RankEngine:
         self._docids = index.docids()
         self._impacts: dict[str, np.ndarray] = {}
         self._bm25_doc_len: np.ndarray | None = None  # 只供 verify 的診斷（with_bm25_doc_len）
+        self._docs: dict[str, dict[str, str]] | None = None  # doc() 第一次呼叫時載入
 
     # ---------- 委派給索引 ----------
 
@@ -56,6 +59,32 @@ class RankEngine:
 
     def collection_stats(self, field: str = "contents") -> api.CollectionStats:
         return self.index.collection_stats(field)
+
+    # ---------- 顯示用原始欄位 ----------
+
+    def doc(self, docid: str) -> dict[str, str]:
+        """商品的原始欄位（僅供顯示，API.md `doc`）；第一次呼叫時讀入索引 meta 記錄的 corpus。"""
+        if self._docs is None:
+            self._docs = self._load_docs()
+        if docid not in self._docs:
+            raise KeyError(f"未知的 docid：{docid}")
+        return dict(self._docs[docid])
+
+    def _load_docs(self) -> dict[str, dict[str, str]]:
+        """讀 `meta.corpus.path`，比對 sha256 與 docid 集合；不一致代表 corpus 在建索引後被改過。"""
+        from qe_ir.runs import file_sha256
+
+        info = self.index.meta.get("corpus") or {}
+        path = Path(info["path"]) if info.get("path") else None
+        if path is None or not path.is_file():
+            raise RuntimeError(f"索引沒有可用的 corpus 紀錄（{path}）；請重新執行 index build")
+        if file_sha256(path) != info.get("sha256"):
+            raise RuntimeError(f"corpus 與建索引時不同（sha256 不符）：{path}；請重新執行 index build")
+        with path.open(encoding="utf-8") as fh:
+            docs = {str(r["id"]): api.doc_fields(r) for r in (json.loads(line) for line in fh if line.strip())}
+        if sorted(docs) != sorted(self.index.docids()):
+            raise RuntimeError(f"corpus 的 docid 與索引不同：{path}；請重新執行 index build")
+        return docs
 
     # ---------- impact ----------
 

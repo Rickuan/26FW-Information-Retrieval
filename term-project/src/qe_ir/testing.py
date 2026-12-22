@@ -360,3 +360,20 @@ class EngineContract(IndexContract):
         self.assertEqual(ex.items, ())
         with self.assertRaises(KeyError):
             self.engine.explain({"red": 1.0}, "no-such-doc", "bm25")
+
+    # --- doc（顯示用原始欄位） ---
+
+    def test_doc_matches_corpus(self) -> None:
+        for docid, doc in self.corpus.items():
+            with self.subTest(docid=docid):
+                expected = {"id": docid, **{f: doc[f] for f in api.FIELDS}}
+                self.assertEqual(self.engine.doc(docid), expected)
+
+    def test_doc_returns_fresh_copy(self) -> None:
+        docid = next(iter(self.corpus))
+        self.engine.doc(docid)["name"] = "changed"
+        self.assertEqual(self.engine.doc(docid)["name"], self.corpus[docid]["name"])
+
+    def test_doc_unknown_docid(self) -> None:
+        with self.assertRaises(KeyError):
+            self.engine.doc("no-such-doc")

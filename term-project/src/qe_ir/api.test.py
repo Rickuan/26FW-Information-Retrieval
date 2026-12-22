@@ -53,6 +53,12 @@ class ValidateTest(unittest.TestCase):
 
 
 class TypesTest(unittest.TestCase):
+    def test_doc_fields(self) -> None:
+        rec = {"id": 7, "name": "Sofa", "class": None, "category": "A / B", "description": "d",
+               "contents": "Sofa\nA / B\nd"}
+        self.assertEqual(api.doc_fields(rec), {"id": "7", "name": "Sofa", "class": "", "category": "A / B",
+                                               "description": "d", "features": ""})
+
     def test_collection_lm(self) -> None:
         st = api.CollectionStats("contents", 2, {"a": 1, "b": 2}, {"a": 1, "b": 3}, 4, 2.0)
         self.assertEqual((st.lm("a"), st.lm("b"), st.lm("z")), (0.25, 0.75, 0.0))

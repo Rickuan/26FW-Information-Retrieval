@@ -85,6 +85,7 @@ class Engine(Protocol):
     def collection_stats(self, field: str = "contents") -> CollectionStats: ...
     def explain(self, query: Mapping[str, float], docid: str, model: str) -> Explanation: ...
     def docids(self) -> list[str]: ...
+    def doc(self, docid: str) -> dict[str, str]: ...
 
 
 # ---------- 全系統唯一文字處理 ----------
@@ -132,6 +133,11 @@ def validate_query(query: Mapping[str, float]) -> dict[str, float]:
         if weight > 0:
             out[term] = float(weight)
     return out
+
+
+def doc_fields(record: Mapping[str, Any]) -> dict[str, str]:
+    """corpus 紀錄 → `doc()` 的回傳格式：`id` 與五個欄位的原文（新 dict，不含 contents，缺值為空字串）。"""
+    return {"id": str(record["id"]), **{f: str(record.get(f) or "") for f in FIELDS}}
 
 
 def validate_model(model: str) -> None:
