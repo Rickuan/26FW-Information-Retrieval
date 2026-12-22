@@ -7,6 +7,7 @@ JSONLs, and TREC run files. Text tokenization uses `api.analyze()` exclusively.
 from __future__ import annotations
 
 import csv
+import json
 import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -231,3 +232,88 @@ def bucket_delta_analysis(
                     }
                 )
     return out
+
+
+# ---------- Case study generator (T07-03) ----------
+
+def _load_expansions_by_qid(path: Path | str) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    with Path(path).open(encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("qid") is not None:
+                out[str(rec["qid"])] = rec
+    return out
+
+
+def _format_top_docs(
+    ranked: Sequence[tuple[str, float]],
+    judged: Mapping[str, int],
+    *,
+    top_k: int = 5,
+) -> list[str]:
+    lines: list[str] = []
+    for rank, (docid, score) in enumerate(ranked[:top_k], start=1):
+        label = str(judged[docid]) if docid in judged else "unjudged"
+        lines.append(f"  {rank}. `{docid}` ({score:.4f}) — grade: `{label}`")
+    return lines or ["  (no results)"]
+
+
+def generate_case_studies_md(
+    delta_rows: Sequence[Mapping[str, Any]],
+    baseline_results: Mapping[str, Sequence[tuple[str, float]]],
+    method_results: Mapping[str, Sequence[tuple[str, float]]],
+    qrels: Mapping[str, Mapping[str, int]],
+    expansions: Mapping[str, Mapping[str, Any]],
+    *,
+    method_name: str,
+    baseline_name: str = "bm25",
+    top_k: int = 5,
+    top_terms: int = 10,
+    output_path: Path | str | None = None,
+) -> str:
+    """Generate a report-ready Markdown summary of top-k wins and top-k losses."""
+    rows = [r for r in delta_rows if str(r["run_name"]) == method_name]
+    if not rows:
+        rows = list(delta_rows)
+    wins = sorted(rows, key=lambda r: (-float(r["delta"]), str(r["qid"])))[:top_k]
+    losses = sorted(rows, key=lambda r: (float(r["delta"]), str(r["qid"])))[:top_k]
+
+    def _section(title: str, items: Sequence[Mapping[str, Any]]) -> list[str]:
+        out = [f"## {title}", ""]
+        for row in items:
+            qid = str(row["qid"])
+            rec = expansions.get(qid, {})
+            query = str(rec.get("query", row.get("query", "")))
+            exp_dict = rec.get("expansion", {}) or {}
+            terms_sorted = sorted(exp_dict.items(), key=lambda x: (-float(x[1]), x[0]))[:top_terms]
+            terms_str = ", ".join(f"`{t}` ({float(w):.3f})" for t, w in terms_sorted) or "(empty)"
+            judged = qrels.get(qid, {})
+            out.append(
+                f"### qid `{qid}`: `{query}` "
+                f"({baseline_name}: {float(row['baseline_score']):.4f} → "
+                f"{method_name}: {float(row['method_score']):.4f}, "
+                f"Δ = {float(row['delta']):+.4f})"
+            )
+            out.append(f"- **Top expansion terms**: {terms_str}")
+            out.append(f"- **{baseline_name} top-5**:")
+            out.extend(_format_top_docs(baseline_results.get(qid, ()), judged, top_k=5))
+            out.append(f"- **{method_name} top-5**:")
+            out.extend(_format_top_docs(method_results.get(qid, ()), judged, top_k=5))
+            out.append("")
+        return out
+
+    lines = [
+        f"# Case Studies: {method_name} vs {baseline_name}",
+        "",
+        *_section(f"Top-{len(wins)} Wins", wins),
+        *_section(f"Top-{len(losses)} Losses", losses),
+    ]
+    md = "\n".join(lines).rstrip() + "\n"
+    if output_path is not None:
+        p = Path(output_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(md, encoding="utf-8")
+    return md

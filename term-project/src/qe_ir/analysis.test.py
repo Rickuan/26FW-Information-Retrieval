@@ -14,8 +14,9 @@ from qe_ir.analysis import (
     classify_delta,
     compute_deltas,
     extract_query_features,
+    generate_case_studies_md,
 )
-from qe_ir.testing import load_queries
+from qe_ir.testing import load_expansions, load_qrels, load_queries
 
 
 class DeltaAndWinLossTieTest(unittest.TestCase):
@@ -64,6 +65,40 @@ class QueryFeatureAndBucketTest(unittest.TestCase):
         self.assertTrue(all(r["small_sample_warning"] for r in buckets))
         len_rows = [r for r in buckets if r["feature"] == "len_bucket"]
         self.assertEqual(sum(r["n"] for r in len_rows), len(queries))
+
+
+class CaseStudyTest(unittest.TestCase):
+    def test_generate_case_studies_markdown(self) -> None:
+        exps = {str(r["qid"]): r for r in load_expansions("llm")}
+        qrels = load_qrels()
+        deltas = [
+            {"run_name": "m1", "qid": "0", "baseline_score": 0.4, "method_score": 0.9, "delta": 0.5},
+            {"run_name": "m1", "qid": "3", "baseline_score": 0.8, "method_score": 0.5, "delta": -0.3},
+        ]
+        base_res = {"0": [("3", 3.0)], "3": [("25", 2.0)]}
+        meth_res = {"0": [("3", 4.0), ("999", 1.0)], "3": [("25", 1.5)]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "case_studies.md"
+            md = generate_case_studies_md(
+                deltas,
+                base_res,
+                meth_res,
+                qrels,
+                exps,
+                method_name="m1",
+                baseline_name="bm25",
+                top_k=1,
+                output_path=out,
+            )
+            self.assertTrue(out.is_file())
+            self.assertIn("Top-1 Wins", md)
+            self.assertIn("Top-1 Losses", md)
+            self.assertIn("red sofa", md)
+            self.assertIn("unjudged", md)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 if __name__ == "__main__":
