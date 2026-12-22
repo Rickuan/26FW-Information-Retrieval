@@ -76,6 +76,56 @@ def demo_config(overrides: dict[str, Any] | None = None, use_local: bool = True)
     return cfg
 
 
+@dataclass(frozen=True)
+class ColumnResult:
+    """一欄的結果：`ranked` 為完整名次（最多 `[output] depth` 筆），畫面只顯示前 top_k 筆。
+
+    status：ok（有結果或零結果）、error（該欄失敗，`error` 為簡短訊息）、pending（尚未實作的欄）。
+    """
+
+    column: str
+    status: str
+    ranked: tuple[tuple[str, float], ...] = ()
+    error: str | None = None
+
+
+def rank_index(results: dict[str, ColumnResult]) -> dict[str, dict[str, int]]:
+    """欄 → docid → 名次（1 起算）；只含 status = ok 的欄。"""
+    return {col: {docid: i for i, (docid, _) in enumerate(r.ranked, 1)}
+            for col, r in results.items() if r.status == "ok"}
+
+
+def cross_ranks(docid: str, results: dict[str, ColumnResult], exclude: str) -> list[tuple[str, str]]:
+    """文件在其他欄的名次：[(欄, "#5" | "—" | "✕")]；—＝該欄沒有檢索到（分數 0 或超過深度），✕＝該欄失敗。
+
+    依欄位清單的順序；尚未實作（pending）的欄不列出。
+    """
+    index = rank_index(results)
+    out = []
+    for col, r in results.items():
+        if col == exclude or r.status == "pending":
+            continue
+        if r.status == "error":
+            out.append((col, "✕"))
+        else:
+            rank = index[col].get(docid)
+            out.append((col, f"#{rank}" if rank is not None else "—"))
+    return out
+
+
+def format_cross_ranks(pairs: list[tuple[str, str]]) -> str:
+    """[(bm25f_b, "#5"), (rocchio, "—")] → "BM25F-b #5｜Rocchio —"。"""
+    return "｜".join(f"{COLUMN_LABELS[col]} {mark}" for col, mark in pairs)
+
+
+_MD_SPECIAL = set("\\`*_{}[]<>()#+-.!|$~")
+
+
+def md_escape(text: str) -> str:
+    """商品原文放進 Markdown 前跳脫特殊字元（例如 `$` 會被當成 LaTeX、`*` 會變粗體）。"""
+    return "".join("\\" + ch if ch in _MD_SPECIAL else ch for ch in text)
+
+
 def normalize_query(text: str) -> str:
     """比對 WANDS query 用：去頭尾與多餘空白、轉小寫（不是斷詞，斷詞一律走 analyze）。"""
     return " ".join(text.split()).lower()
@@ -87,8 +137,10 @@ class SearchService:
     """demo 的後端：引擎、queries、qrels；UI 只透過它取資料。"""
 
     def __init__(self, engine: api.Engine, queries: list[dict[str, str]],
-                 qrels: dict[str, dict[str, int]], settings: DemoSettings) -> None:
+                 qrels: dict[str, dict[str, int]], settings: DemoSettings, depth: int) -> None:
+        """depth：每欄算到第幾名（`[output] depth`，與 run 檔相同）；跨欄名次與 nDCG 用完整名次。"""
         self.engine = engine
+        self.depth = depth
         self.queries = queries
         self.qrels = qrels
         self.settings = settings
@@ -109,11 +161,21 @@ class SearchService:
             data_dir = cfg.path("data", "processed_dir")
         queries = data.read_queries(data_dir / "queries.tsv")
         qrels = evaluate.load_qrels_dict(data_dir / "qrels.tsv")
-        return cls(engine, queries, qrels, settings)
+        return cls(engine, queries, qrels, settings, int(cfg.get("output", "depth")))
 
     def resolve_qid(self, text: str) -> str | None:
         """自由輸入的文字等於某個 WANDS query（normalize 後）時回傳其 qid，否則 None。"""
         return self._qid_by_text.get(normalize_query(text))
+
+    def column(self, name: str, text: str, qid: str | None) -> ColumnResult:
+        """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 於第 6 步接上（目前 pending）。"""
+        if name in api.MODELS:
+            return ColumnResult(name, "ok", tuple(self.engine.search_text(text, name, k=self.depth)))
+        return ColumnResult(name, "pending")
+
+    def search(self, text: str, qid: str | None) -> dict[str, ColumnResult]:
+        """依欄位清單逐欄計算（順序即畫面順序）。"""
+        return {name: self.column(name, text, qid) for name in self.settings.columns}
 
 
 # ---------- UI（Streamlit） ----------
@@ -135,22 +197,47 @@ def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None
     with st.form("query"):
         text = st.text_input("Query", key="query_text")
         submitted = st.form_submit_button("搜尋")
-    if submitted:
+    if submitted:  # 只有送出才查詢；其他互動（展開卡片等）造成的 rerun 沿用 session_state 的結果
+        st.session_state.pop("active", None)
         if text.strip():
-            st.session_state["active_query"] = (text.strip(), service.resolve_qid(text))
+            qid = service.resolve_qid(text)
+            with st.spinner("查詢中…"):
+                st.session_state["active"] = (text.strip(), qid, service.search(text.strip(), qid))
         else:
-            st.session_state.pop("active_query", None)
             st.warning("請輸入 query")
-    active = st.session_state.get("active_query")
+    active = st.session_state.get("active")
     if active is None:
         return
-    text, qid = active
-    st.caption(f"「{text}」：" + (f"WANDS query（qid {qid}）" if qid is not None else "自由輸入"))
+    text, qid, results = active
+    st.caption(f"「{md_escape(text)}」：" + (f"WANDS query（qid {qid}）" if qid is not None else "自由輸入"))
 
     for col, name in zip(st.columns(len(settings.columns), border=True), settings.columns):
         with col:
             st.subheader(COLUMN_LABELS[name])
-            st.caption("尚未實作")
+            _render_column(st, service, results, name)
+
+
+def _render_column(st: Any, service: SearchService, results: dict[str, ColumnResult], name: str) -> None:
+    """一欄的卡片：標題為「#名次 商品名」與分數；展開看原始欄位；卡片下方為其他欄的名次。"""
+    result = results[name]
+    if result.status == "pending":
+        st.caption("尚未實作")
+        return
+    if result.status == "error":
+        st.error(result.error or "失敗")
+        return
+    if not result.ranked:
+        st.info("無結果")
+        return
+    for rank, (docid, score) in enumerate(result.ranked[:service.settings.top_k], 1):
+        doc = service.engine.doc(docid)
+        with st.expander(f"#{rank}　{md_escape(doc['name'])}　·　{score:.4f}"):
+            st.markdown(f"**class**：{md_escape(doc['class'])}  \n**category**：{md_escape(doc['category'])}")
+            st.markdown(md_escape(doc["description"]))
+            st.caption(f"docid {docid}")
+        others = format_cross_ranks(cross_ranks(docid, results, exclude=name))
+        if others:
+            st.caption(others)
 
 
 # ---------- 子命令 ----------

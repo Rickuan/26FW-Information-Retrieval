@@ -41,6 +41,30 @@ class SettingsTest(unittest.TestCase):
     def test_normalize_query(self) -> None:
         self.assertEqual(web.normalize_query("  Red   SOFA "), "red sofa")
 
+    def test_md_escape(self) -> None:
+        self.assertEqual(web.md_escape("a*b_$5 [x]"), "a\\*b\\_\\$5 \\[x\\]")
+        self.assertEqual(web.md_escape("plain text"), "plain text")
+
+
+class CrossRanksTest(unittest.TestCase):
+    R = web.ColumnResult
+
+    def results(self):
+        return {"bm25": self.R("bm25", "ok", (("a", 3.0), ("b", 2.0))),
+                "bm25f_b": self.R("bm25f_b", "ok", (("b", 5.0), ("c", 1.0), ("a", 0.5))),
+                "rocchio": self.R("rocchio", "pending"),
+                "llm": self.R("llm", "error", error="timeout")}
+
+    def test_rank_index_only_ok_columns(self) -> None:
+        idx = web.rank_index(self.results())
+        self.assertEqual(idx, {"bm25": {"a": 1, "b": 2}, "bm25f_b": {"b": 1, "c": 2, "a": 3}})
+
+    def test_cross_ranks(self) -> None:
+        res = self.results()
+        self.assertEqual(web.cross_ranks("a", res, exclude="bm25"), [("bm25f_b", "#3"), ("llm", "✕")])
+        self.assertEqual(web.cross_ranks("c", res, exclude="bm25f_b"), [("bm25", "—"), ("llm", "✕")])
+        self.assertEqual(web.format_cross_ranks(web.cross_ranks("c", res, exclude="bm25f_b")), "BM25 —｜LLM ✕")
+
 
 class SearchServiceTest(unittest.TestCase):
     @classmethod
@@ -51,6 +75,19 @@ class SearchServiceTest(unittest.TestCase):
         self.assertEqual(self.service.queries, load_queries())
         self.assertEqual(self.service.qrels, load_qrels())
         self.assertEqual(len(self.service.engine.docids()), 10)
+
+    def test_model_columns_match_engine(self) -> None:
+        engine = self.service.engine
+        for text in ("red sofa", "wall clock", "zzzz"):
+            results = self.service.search(text, self.service.resolve_qid(text))
+            self.assertEqual(list(results), ["bm25", "bm25f_b", "rocchio", "llm"])
+            for model in ("bm25", "bm25f_b"):
+                with self.subTest(text=text, model=model):
+                    r = results[model]
+                    self.assertEqual(r.status, "ok")
+                    self.assertEqual(list(r.ranked), engine.search_text(text, model, k=self.service.depth))
+            self.assertEqual(results["rocchio"].status, "pending")
+        self.assertEqual(self.service.depth, 1000)
 
     def test_resolve_qid(self) -> None:
         self.assertEqual(self.service.resolve_qid("red sofa"), "0")
@@ -103,9 +140,10 @@ class PageTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        from streamlit import logger
+        from streamlit import config, logger
 
-        logger.set_log_level("error")  # bare mode 的 ScriptRunContext 警告
+        config.set_option("logger.level", "error")  # bare mode 的 ScriptRunContext 警告（之後才建立的 logger）
+        logger.set_log_level("error")  # 已建立的 logger
 
     def page(self, **overrides):
         from streamlit.testing.v1 import AppTest
@@ -132,6 +170,37 @@ class PageTest(unittest.TestCase):
         at = self.search(self.page(columns=["bm25", "llm", "vsm"]), "chair")
         self.assertEqual([h.value for h in at.subheader], ["BM25", "LLM", "VSM"])
         self.assertIn("自由輸入", at.caption[0].value)
+
+        at = self.search(self.page(), "red $5 *sofa*")
+        self.assertIn("red \\$5 \\*sofa\\*", at.caption[0].value)
+
+    def test_cards_and_cross_ranks(self) -> None:
+        at = self.search(self.page(top_k=3), "red sofa")
+        self.assertFalse(at.exception)
+        service = web.SearchService.from_config(stub_config())
+        bm25 = service.engine.search_text("red sofa", "bm25", k=3)
+        bm25f = [d for d, _ in service.engine.search_text("red sofa", "bm25f_b", k=1000)]
+        cards = at.columns[0].expander
+        self.assertEqual(len(cards), 3)
+        for rank, (card, (docid, score)) in enumerate(zip(cards, bm25), 1):
+            self.assertTrue(card.label.startswith(f"#{rank}"))
+            self.assertIn(f"{score:.4f}", card.label)
+        captions = [c.value for c in at.columns[0].caption]
+        self.assertIn(f"BM25F-b #{bm25f.index(bm25[0][0]) + 1}", captions)
+        self.assertEqual([c.value for c in at.columns[2].caption], ["尚未實作"])
+
+    def test_zero_results(self) -> None:
+        at = self.search(self.page(), "zzzz")
+        self.assertEqual([i.value for i in at.columns[0].info], ["無結果"])
+
+    def test_results_survive_rerun_without_submit(self) -> None:
+        at = self.search(self.page(), "red sofa")
+        at.text_input(key="query_text").input("wall clock").run()  # 改了輸入但沒送出
+        self.assertIn("red sofa", at.caption[0].value)
+        self.assertEqual(len(at.columns[0].expander), len(self.page_cards("red sofa")))
+
+    def page_cards(self, text: str):
+        return web.SearchService.from_config(stub_config()).engine.search_text(text, "bm25", k=10)
 
     def test_empty_query_warns(self) -> None:
         at = self.search(self.page(), "   ")
