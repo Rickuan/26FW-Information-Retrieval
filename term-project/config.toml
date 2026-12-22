@@ -48,7 +48,11 @@ mtc_method = "holm"
 win_tie_epsilon = 0.01
 eval_dir = "output/eval"
 
-[demo]                                  # Web demo（T03-01）；框架依 D-29（⏳）
+[demo]                                  # Web demo（T03-01；D-29 Streamlit），成員 A 維護
+engine = "index"                        # "index"（正式索引，需先 index build）｜"stub"（fixture）
+columns = ["bm25", "bm25f_b", "rocchio", "llm"]   # 顯示的欄：vsm／bm25／bm25f_a／bm25f_b（不加 QE）或 rocchio／llm（以 bm25 計分）
+top_k = 10                              # 每欄顯示的卡片數
+port = 8501
 
 [verify]                                # T02-06 Pyserini 比對（D-15）：WANDS 480 個 query 的平均值；未達只標示、不當成失敗
 top10_overlap_min = 0.90

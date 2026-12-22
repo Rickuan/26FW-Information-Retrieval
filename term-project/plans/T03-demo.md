@@ -11,7 +11,7 @@
 | 0 | `web` 分組加入 streamlit，`[tool.uv] default-groups` 加 `web`；uv.lock | — | ✅ | `🔧 chore(deps): add streamlit to web group`（待 commit） |
 | 1 | API.md 新增 `engine.doc(docid)`（先於程式） | — | ✅ | `📝 doc(api): add doc(docid)`（待 commit） |
 | 1 | `doc()`：契約測試（`EngineContract`）＋ stub ＋正式引擎 | — | ✅ | `✨ feat(api): implement doc(docid)`（api、stub、rank、testing、api.test）、`🧪 test(rank): doc corpus errors`（rank.test）（待 commit） |
-| 2 | 後端（引擎／queries／qrels 載入、`[demo]` 設定與欄位清單）＋依清單的多欄版面＋`demo` 子命令啟動 | 否 | ⏳ | `✨ feat(web): service and layout` |
+| 2 | 後端（引擎／queries／qrels 載入、`[demo]` 設定與欄位清單）＋依清單的多欄版面＋`demo` 子命令啟動 | 否 | ✅ | `✨ feat(web): service and layout`（config.toml、config.py、web.py、main.test.py）、`🧪 test(web): settings, service and page smoke`（web.test.py）（待 commit） |
 | 3 | BM25／BM25F 欄＋卡片下方的跨欄名次 | 否 | ⏳ | `✨ feat(web): baseline columns`、`✨ feat(web): cross-column ranks` |
 | 4 | WANDS 下拉選單＋標註徽章＋各欄 nDCG@10（原 T03-02，已併入必做） | 否 | ⏳ | `✨ feat(web): wands queries and labels` |
 | 5 | 展開看 `explain()` 分數拆解（T03-04） | 否 | ⏳ | `✨ feat(web): explain breakdown` |
@@ -95,6 +95,7 @@ st.form（WANDS 下拉 ＋ 自由輸入 ＋ 送出）
 - **BM25F 用 b 變體**（2026-12-22 定案）：主表 nDCG@10 較高；改 a 只需改 `columns`。
 - **T03-05 由欄位清單涵蓋**（2026-12-22 定案）：BM25F 已是必做欄，切換功能不再有額外價值。
 - **文件修改時程**（2026-12-22 定案）：DECISIONS（D-29）、TASKS_A、OVERVIEW 在第 0 步修改，API.md 在第 1 步修改。
+- **落差（第 2 步）**：`[demo]` 本步只加 `engine`、`columns`、`top_k`、`port`（登記 SCHEMA），QE 相關鍵到第 6 步再加。啟動命令加 `--server.address localhost`：Streamlit 預設聽所有介面並向外查詢本機的外部 IP，本機 demo 不需要。`main.test.py` 原本把 `demo` 列為「尚未實作」，因規格（T03 實作）改列為已實作。
 - **落差（第 1 步）**：正式引擎除了比對 sha256，也檢查 corpus 的 docid 集合與索引相同；錯誤一律 `RuntimeError`（已寫入 API.md）。WANDS 實測：首次 `doc()` 0.47 s。
 - **落差（第 0 步）**：OVERVIEW 加分表 #11 不刪除，改以刪除線標「已併入必做 T03-01」，避免後續編號（TASKS_A／TASKS_B 以 #編號引用）全部位移。
 - **轉接層**放 `web.py`，不改 CONTRACTS §1 檔案表；過長再提案拆出。
