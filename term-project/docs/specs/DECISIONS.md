@@ -51,7 +51,7 @@
 | D-33 | API.md 新增 `open_engine("index")` | 只新增 kind，簽名不變；`corpus_path` 為 None 時載入磁碟索引，有給時在記憶體中建索引 | ✅ | T02-03 |
 | D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
 | D-35 | T04 排序實驗的呈現方式 | 主表檢定 nDCG@10、Recall@100、MAP（各一個 Holm family），judged@10 不檢定；condensed-list 只作表下對照列；表格產物登記於 [CONTRACTS §2](CONTRACTS.md#2-資料契約)；`docs/reports/experiments.md` 進版控（見決策紀錄 2026-12-19） | ✅ | T04-01、T04-02、T04-08 |
-| D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ⏳ A 端（`verify.py`）已修正並重算 D-15、D-34；B 端（`evaluate.py`）待修 | T04-01、T06-02 |
+| D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ✅ A 端（`verify.py`）與 B 端（`evaluate.py`）皆已修正 | T04-01、T06-02 |
 
 ## 決策紀錄
 

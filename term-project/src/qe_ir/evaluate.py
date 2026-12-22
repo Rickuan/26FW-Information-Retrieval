@@ -11,6 +11,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from qe_ir import api
 from qe_ir import config as cfg_mod
 from qe_ir import data as data_mod
 from qe_ir import runs as runs_mod
@@ -66,8 +67,8 @@ def remap_qrels(qrels: Mapping[str, Mapping[str, int]],
 
 
 def _sorted_docs(items: Ranked) -> list[tuple[str, float]]:
-    """依分數由高到低、docid 字典序由小到大排序（與 api.sort_key 一致）。"""
-    return sorted(items, key=lambda x: (-x[1], x[0]))
+    """依分數（四捨五入至 api.SCORE_DECIMALS 位）降冪、docid 字典序升冪排序（api.sort_key）。"""
+    return sorted(items, key=api.sort_key)
 
 
 def judged_at_k(results: Mapping[str, Ranked],
@@ -108,7 +109,13 @@ def evaluate_run(
         q: {d: int(g >= binary_threshold) for d, g in docs.items()}
         for q, docs in mapped.items()
     })
-    nonempty = {q: {d: s for d, s in results.get(q, [])} for q in mapped if results.get(q)}
+    # D-36: sort by api.sort_key and pass strictly decreasing rank scores to ranx
+    # so tie-breaking strictly matches the repository contract.
+    nonempty = {
+        q: {d: float(len(ranked) - i) for i, (d, _) in enumerate(ranked)}
+        for q in mapped
+        if (ranked := _sorted_docs(results.get(q, [])))
+    }
 
     map_metric = f"map@{map_depth}"
     per_query: dict[str, dict[str, float]] = {}
