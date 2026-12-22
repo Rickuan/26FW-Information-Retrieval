@@ -11,8 +11,10 @@ from __future__ import annotations
 import copy
 import os
 import tomllib
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +53,7 @@ SCHEMA: dict[tuple[str, str], tuple[type, ...]] = {
     ("paths", "fixtures_dir"): (str,),
     ("paths", "output_dir"): (str,),
     ("paths", "runs_dir"): (str,),
+    ("paths", "experiments_report"): (str,),
     ("output", "depth"): (int,),
     ("output", "seed"): (int,),
 }
@@ -108,6 +111,16 @@ class Config:
     def __init__(self, data: dict[str, Any], root: Path = PROJECT_ROOT) -> None:
         self.data = data
         self.root = root
+        self._view: Mapping[str, Any] | None = None
+
+    def frozen(self) -> Mapping[str, Any]:
+        """`data` 的唯讀快照（表格 → MappingProxyType、陣列 → tuple，遞迴）；第一次呼叫時建立，之後重用。
+
+        只給不會修改 `data` 的 Config 使用（例如 `_cached()`）；之後再改 `data` 不會反映在快照上。
+        """
+        if self._view is None:
+            self._view = _freeze(self.data)
+        return self._view
 
     def get(self, section: str, key: str, default: Any = ...) -> Any:
         """取 `[section].key`；不存在且未給 default 時 raise ConfigError。"""
@@ -155,7 +168,24 @@ def _cached() -> Config:
     return load_config()
 
 
+def _freeze(obj: Any) -> Any:
+    if isinstance(obj, Mapping):
+        return MappingProxyType({k: _freeze(v) for k, v in obj.items()})
+    if isinstance(obj, (list, tuple)):
+        return tuple(_freeze(v) for v in obj)
+    return obj
+
+
 def get_config() -> Config:
-    """預設設定（config.toml + config.local.toml），整個 process 只讀一次；回傳深複本。"""
+    """預設設定（config.toml + config.local.toml），整個 process 只讀一次；回傳深複本（呼叫端可自由修改）。"""
     cfg = _cached()
     return Config(copy.deepcopy(cfg.data), cfg.root)
+
+
+def get_config_view() -> Mapping[str, Any]:
+    """預設設定的**唯讀**檢視（不複製；同一個 process 回傳同一個物件）。
+
+    給每次呼叫都要讀設定的熱路徑（例如 `analyze()`）使用，避免 `get_config()` 的深拷貝；
+    修改會 raise TypeError，要修改請用 `get_config()` 取得複本。
+    """
+    return _cached().frozen()

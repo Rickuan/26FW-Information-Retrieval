@@ -8,7 +8,10 @@ Run 檔：`output/runs/{run_name}.trec`，每行 `qid Q0 docid rank score tag`�
 
 Run meta：`output/runs/{run_name}.meta.json`，欄位見 `META_KEYS`。
 
-`run` 子命令：排序模型 run（T02-03）；`--grid` 讀 `[[experiments]]`（T04-03，尚未實作）。
+實驗登錄表（T04-02）：`registry_rows()`、`format_registry()` 由 run meta 與成員 B 的 `metrics.csv`（只讀）
+產生 `docs/reports/experiments.md`；子命令為 `rank-report registry`（`rank_experiments.py`）。
+
+`run` 子命令：排序模型 run（T02-03）；`--grid` 依 `[[experiments]]` 批次產生，已存在且一致的 run 跳過（T04-03）。
 """
 
 from __future__ import annotations
@@ -315,9 +318,131 @@ def read_meta(run_file: Path | str) -> dict[str, Any]:
     return meta
 
 
-# ---------- `run` 子命令（T02-03） ----------
+# ---------- 實驗登錄表（T04-02） ----------
 
-HELP = "排序模型 run：以正式引擎檢索 queries，寫出 TREC run 與 meta（--grid 於 T04-03）"
+REGISTRY_METRICS = ("ndcg@10", "recall@100", "map", "judged@10")  # "map" 對應 metrics.csv 的 map@{depth}
+
+
+def read_metrics_csv(path: Path | str) -> dict[str, dict[str, float]]:
+    """讀成員 B 的 `metrics.csv`（`run_name,metric,value`，CONTRACTS §2）→ run → metric → value。"""
+    import csv
+
+    out: dict[str, dict[str, float]] = {}
+    with Path(path).open(encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            out.setdefault(row["run_name"], {})[row["metric"]] = float(row["value"])
+    return out
+
+
+def _registry_metric(metrics: Mapping[str, float], name: str) -> float | None:
+    if name == "map":
+        keys = sorted(k for k in metrics if k.startswith("map"))
+        return metrics[keys[0]] if keys else None
+    return metrics.get(name)
+
+
+def _params(meta: Mapping[str, Any]) -> str:
+    """關鍵參數的簡短字串：k1、b（bm25 類）、欄位權重（bm25f_*，依 api.FIELDS 順序）、λ（QE）。"""
+    extra = meta.get("extra", {})
+    rank_cfg = meta.get("config", {}).get("rank", {})
+    name_parts = str(meta.get("run_name", "")).split("__")
+    model = str(extra.get("model") or (name_parts[1] if len(name_parts) == 4 else ""))
+    k1, b = extra.get("k1", rank_cfg.get("k1")), extra.get("b", rank_cfg.get("b"))
+    parts = []
+    if model.startswith("bm25") and k1 is not None and b is not None:
+        parts.append(f"k1={k1:g} b={b:g}")
+    weights = extra.get("field_weights") or rank_cfg.get("field_weights")
+    if model.startswith("bm25f") and weights:
+        parts.append("w=" + "/".join(f"{weights[f]:g}" for f in api.FIELDS if f in weights))
+    if extra.get("lambda") is not None:
+        parts.append(f"λ={extra['lambda']:g}")
+    return " ".join(parts)
+
+
+def registry_rows(runs_dir: Path | str, metrics_csv: Path | str | None,
+                  current_analyzer_ver: str) -> list[dict[str, Any]]:
+    """`runs_dir` 中每個 run 一列：meta 摘要、`metrics.csv` 的指標與警示（只讀，不修改任何檔案）。
+
+    警示：缺 meta／meta 不合格、`analyzer_ver` 與目前不符（失效）、git dirty、metrics.csv 沒有此 run、
+    run 檔比 metrics.csv 新（指標過期）。
+    """
+    metrics_path = Path(metrics_csv) if metrics_csv is not None else None
+    metrics = read_metrics_csv(metrics_path) if metrics_path and metrics_path.is_file() else {}
+    metrics_mtime = metrics_path.stat().st_mtime if metrics_path and metrics_path.is_file() else None
+    rows = []
+    for run_file in sorted(Path(runs_dir).glob(f"*{RUN_SUFFIX}")):
+        name = run_file.name[: -len(RUN_SUFFIX)]
+        parts = name.split("__")
+        row: dict[str, Any] = {
+            "run_name": name, "model": parts[1] if len(parts) == 4 else "", "qe": parts[2] if len(parts) == 4 else "",
+            "variant": parts[3] if len(parts) == 4 else "", "created_at": "", "git": "", "analyzer_ver": "",
+            "params": "", "warnings": [],
+        }
+        try:
+            meta = read_meta(run_file)
+        except FileNotFoundError:
+            row["warnings"].append("缺 meta")
+            meta = None
+        except (ValueError, RunFormatError) as exc:
+            row["warnings"].append(f"meta 不合格（{exc}）")
+            meta = None
+        if meta is not None:
+            git = meta["git"]
+            row["created_at"] = meta["created_at"]
+            row["git"] = str(git.get("commit") or "?")[:7] + ("+" if git.get("dirty") else "")
+            row["analyzer_ver"] = meta["analyzer_ver"]
+            row["params"] = _params(meta)
+            if meta["analyzer_ver"] != current_analyzer_ver:
+                row["warnings"].append("analyzer_ver 失效")
+            if git.get("dirty"):
+                row["warnings"].append("git dirty")
+        run_metrics = metrics.get(name)
+        for m in REGISTRY_METRICS:
+            row[m] = _registry_metric(run_metrics, m) if run_metrics else None
+        if run_metrics is None:
+            row["warnings"].append("metrics.csv 無此 run")
+        elif metrics_mtime is not None and run_file.stat().st_mtime > metrics_mtime:
+            row["warnings"].append("指標過期（run 比 metrics.csv 新）")
+        rows.append(row)
+    return rows
+
+
+def format_registry(rows: Iterable[Mapping[str, Any]], *, current_analyzer_ver: str,
+                    metrics_source: str) -> str:
+    """`docs/reports/experiments.md` 的內容（由指令產生，勿手改）。
+
+    內容只取決於 run、meta 與 metrics.csv，不含產生時間：輸入沒變時重新產生不會有 diff。
+    """
+    rows = list(rows)
+    head = ["run", "model", "qe", "variant", "建立時間", "git", "analyzer_ver", "參數",
+            "nDCG@10", "Recall@100", "MAP", "judged@10", "警示"]
+    lines = [
+        "# 實驗登錄表",
+        "",
+        "> 由 `uv run python src/main.py rank-report registry` 產生，**勿手改**（T04-02）。",
+        f"> 目前 `analyzer_ver` `{current_analyzer_ver}`；指標來源 `{metrics_source}`。",
+        "> git 欄的 `+` 表示產生 run 時工作目錄有未 commit 的變更。",
+        "",
+        "| " + " | ".join(head) + " |",
+        "|" + "---|" * len(head),
+    ]
+    for r in rows:
+        vals = ["—" if r[m] is None else f"{r[m]:.4f}" for m in REGISTRY_METRICS]
+        cells = [f"`{r['run_name']}`", r["model"], r["qe"], r["variant"], r["created_at"], r["git"],
+                 f"`{r['analyzer_ver']}`" if r["analyzer_ver"] else "", r["params"], *vals,
+                 "；".join(r["warnings"]) or "—"]
+        lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
+    if not rows:
+        lines.append("| （沒有 run） |" + " |" * (len(head) - 1))
+    n_warn = sum(1 for r in rows if r["warnings"])
+    lines += ["", f"共 {len(rows)} 個 run，{n_warn} 個有警示。"]
+    return "\n".join(lines) + "\n"
+
+
+# ---------- 產生 run（T02-03 單一 run、T04-03 網格共用） ----------
+
+GRID_OVERRIDES = ("k1", "b", "field_weights", "stemming")  # [[experiments]] 每項可覆寫的參數
+GRID_KEYS = {"run_name", "model", "qe", *GRID_OVERRIDES, "lambda", "expansion_file", "note"}
 
 
 def default_variant(model: str, field_weights: Mapping[str, float]) -> str:
@@ -327,6 +452,223 @@ def default_variant(model: str, field_weights: Mapping[str, float]) -> str:
     return "base"
 
 
+def experiment_config(cfg: Any, exp: Mapping[str, Any]) -> Any:
+    """套用一個 `[[experiments]]` 項目的覆寫，回傳新的 Config（不修改 cfg）。
+
+    `k1`、`b` → `[rank]`；`field_weights` 只覆寫有列出的欄位（例 `{ name = 0 }`），其餘沿用 `[rank.field_weights]`；
+    `stemming` → `[analyze]`（改變 `analyzer_ver`，需要對應的索引）。
+    """
+    import copy
+
+    from qe_ir.config import Config
+
+    unknown = set(exp) - GRID_KEYS
+    if unknown:
+        raise ValueError(f"{exp.get('run_name')}：未知的鍵 {sorted(unknown)}；可用 {sorted(GRID_KEYS)}")
+    data = copy.deepcopy(cfg.data)
+    rank = data.setdefault("rank", {})
+    for key in ("k1", "b"):
+        if key in exp:
+            rank[key] = float(exp[key])
+    if "field_weights" in exp:
+        extra = set(exp["field_weights"]) - set(api.FIELDS)
+        if extra:
+            raise ValueError(f"{exp.get('run_name')}：未知的欄位 {sorted(extra)}")
+        rank["field_weights"] = {**rank.get("field_weights", {}), **exp["field_weights"]}
+    if "stemming" in exp:
+        data.setdefault("analyze", {})["stemming"] = bool(exp["stemming"])
+    return Config(data, cfg.root)
+
+
+def _engine_params(engine: Any) -> dict[str, Any]:
+    return {"k1": engine.k1, "b": engine.b, "field_weights": dict(engine.field_weights)}
+
+
+def search_queries(cfg: Any, engine: Any, model: str, queries: Iterable[Mapping[str, str]],
+                   k: int | None = None) -> tuple[dict[str, list[tuple[str, float]]], list[float]]:
+    """以 cfg 的 `[analyze]` 斷詞（原始 tf 當權重，等同 `search_text`）檢索；回傳 (結果, 每個 query 的秒數)。"""
+    import time
+    from collections import Counter
+
+    from qe_ir.analyze import analyzer_from_config
+
+    analyzer = analyzer_from_config(cfg)
+    if analyzer.version != engine.analyzer_ver:
+        raise ValueError(f"analyzer_ver {analyzer.version} 與索引 {engine.analyzer_ver} 不同")
+    depth = k if k is not None else cfg.get("output", "depth")
+    results, latency = {}, []
+    for q in queries:
+        s = time.perf_counter()
+        results[q["qid"]] = engine.search(dict(Counter(analyzer.analyze(q["query"]))), model, k=depth)
+        latency.append(time.perf_counter() - s)
+    return results, latency
+
+
+def produce_run(cfg: Any, engine: Any, model: str, run_name: str, queries_path: Path, out_dir: Path,
+                inputs: Iterable[Path], index_info: Mapping[str, Any], extra: Mapping[str, Any] | None = None,
+                load_s: float = 0.0) -> tuple[Path, dict[str, Any], int]:
+    """以 engine 檢索 queries、寫出 run 與 meta；回傳 (run 檔, timing, 沒有結果的 query 數)。
+
+    query 以 cfg 的 `[analyze]` 斷詞（等同 `search_text`，但 stemming 覆寫時用該實驗自己的 analyzer）。
+    """
+    import time
+
+    import numpy as np
+
+    from qe_ir.data import read_queries
+
+    check_run_name(run_name)
+    depth = cfg.get("output", "depth")
+    queries = read_queries(queries_path)
+    t0 = time.perf_counter()
+    engine.search({"__warmup__": 1.0}, model, k=1)  # impact 陣列在此計算，不算進 query 延遲
+    t_impact = time.perf_counter() - t0
+    try:
+        results, latency = search_queries(cfg, engine, model, queries, depth)
+    except ValueError as exc:
+        raise ValueError(f"{run_name}：{exc}") from exc
+    lat = np.asarray(latency) * 1000
+    timing = {"load_s": round(load_s, 3), "impact_s": round(t_impact, 3), "queries": len(queries),
+              "total_s": round(float(lat.sum()) / 1000, 3), "p50_ms": round(float(np.percentile(lat, 50)), 3),
+              "p95_ms": round(float(np.percentile(lat, 95)), 3), "max_ms": round(float(lat.max()), 3)}
+    out = write_run(run_path(out_dir, run_name), results, run_name, depth)
+    meta = build_meta(run_name, cfg.data, cfg.get("output", "seed"), engine.analyzer_ver, inputs, root=cfg.root,
+                      extra={"model": model, "qe": "none", **_engine_params(engine), "depth": depth,
+                             "index": dict(index_info), "timing": timing, **(extra or {})})
+    write_meta(out, meta)
+    return out, timing, sum(1 for r in results.values() if not r)
+
+
+class EngineCache:
+    """網格內共用已載入的索引（每個 analyzer_ver 一份）；k1、b、權重不同時只換 RankEngine 外殼。"""
+
+    def __init__(self, corpus: Path | None = None) -> None:
+        self.corpus = corpus
+        self._indexes: dict[str, tuple[Any, float, dict[str, Any], list[Path]]] = {}
+
+    def get(self, cfg: Any) -> tuple[Any, float, dict[str, Any], list[Path]]:
+        """回傳 (engine, 載入秒數, index_info, meta 的輸入檔)。"""
+        import time
+
+        from qe_ir.analyze import analyzer_from_config
+        from qe_ir.index import Index, build_from_corpus, default_index_dir
+        from qe_ir.rank import RankEngine
+
+        version = analyzer_from_config(cfg).version
+        if version not in self._indexes:
+            t0 = time.perf_counter()
+            if self.corpus is not None:
+                index = build_from_corpus(self.corpus, cfg)
+                info: dict[str, Any] = {"in_memory_from": str(self.corpus)}
+                inputs = [self.corpus]
+            else:
+                index_dir = default_index_dir(cfg, version)
+                index = Index.load(index_dir, expect_analyzer_ver=version)
+                info = {"dir": str(index_dir), "corpus_sha256": index.meta.get("corpus", {}).get("sha256")}
+                inputs = [index_dir / "meta.json"]
+            self._indexes[version] = (index, time.perf_counter() - t0, info, inputs)
+        index, load_s, info, inputs = self._indexes[version]
+        engine = RankEngine(index, cfg.get("rank", "k1"), cfg.get("rank", "b"), cfg.get("rank", "field_weights"))
+        return engine, load_s, info, inputs
+
+
+def grid_status(cfg: Any, exp: Mapping[str, Any], out_dir: Path, queries_path: Path,
+                index_inputs: Iterable[Path] | None = None) -> str:
+    """`skip`（run 已存在且 meta 一致）或需要重跑的原因。
+
+    一致 = meta 合格、`analyzer_ver`、model、k1、b、欄位權重相同，且 queries（與索引 meta，若給）的 sha256 未變。
+    """
+    from qe_ir.analyze import analyzer_from_config
+
+    run_file = run_path(out_dir, str(exp["run_name"]))
+    if not run_file.is_file():
+        return "run 不存在"
+    try:
+        meta = read_meta(run_file)
+    except FileNotFoundError:
+        return "缺 meta"
+    except (ValueError, RunFormatError):
+        return "meta 不合格"
+    if validate_run(run_file, cfg.get("output", "depth")):
+        return "run 格式錯誤"
+    if meta["analyzer_ver"] != analyzer_from_config(cfg).version:
+        return "analyzer_ver 不同"
+    extra = meta["extra"]
+    want = {"model": exp["model"], "k1": float(cfg.get("rank", "k1")), "b": float(cfg.get("rank", "b")),
+            "field_weights": {f: float(w) for f, w in cfg.get("rank", "field_weights").items()}}
+    got = {"model": extra.get("model"), "k1": extra.get("k1"), "b": extra.get("b"),
+           "field_weights": {f: float(w) for f, w in (extra.get("field_weights") or {}).items()}}
+    for key in want:
+        if want[key] != got[key]:
+            return f"{key} 不同"
+    for p in [queries_path, *(index_inputs or [])]:
+        p = Path(p).resolve()
+        key = p.relative_to(cfg.root).as_posix() if p.is_relative_to(cfg.root) else p.as_posix()
+        if meta["inputs"].get(key) != file_sha256(p):
+            return f"輸入檔已變更（{key}）"
+    return "skip"
+
+
+def run_grid(cfg: Any, *, out_dir: Path, queries_path: Path, corpus: Path | None = None, only: Iterable[str] = (),
+             force: bool = False, dry_run: bool = False, log: Any = print) -> dict[str, list[str]]:
+    """依 `[[experiments]]` 產生 run；回傳 {"ran", "skipped", "deferred"} → run 名稱。
+
+    - `qe ≠ "none"` 的項目延後（QE run 由成員 B 的 runner 產生，T05-04），只列出、不執行。
+    - run 已存在且 `grid_status` 為 skip 時跳過；`force` 一律重跑；`dry_run` 只列出不執行。
+    - `only` 非空時只處理列出的 run。
+    """
+    from qe_ir.analyze import analyzer_from_config
+    from qe_ir.index import default_index_dir
+
+    exps = list(cfg.data.get("experiments") or [])
+    names = [str(e.get("run_name")) for e in exps]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        raise ValueError(f"[[experiments]] 的 run_name 重複：{dup}")
+    only = set(only)
+    unknown = only - set(names)
+    if unknown:
+        raise ValueError(f"--only 的 run 不在 [[experiments]] 中：{sorted(unknown)}")
+    cache = EngineCache(corpus)
+    done: dict[str, list[str]] = {"ran": [], "skipped": [], "deferred": []}
+    for exp in exps:
+        name = str(exp.get("run_name"))
+        if only and name not in only:
+            continue
+        check_run_name(name)
+        model = exp.get("model")
+        if model not in api.MODELS or name.split("__")[1] != model:
+            raise ValueError(f"{name}：model {model!r} 必須是 {api.MODELS} 之一且與 run 名稱一致")
+        if exp.get("qe", "none") != "none":
+            log(f"[延後] {name}：QE run 由成員 B 的 runner 產生（T05-04）")
+            done["deferred"].append(name)
+            continue
+        ecfg = experiment_config(cfg, exp)
+        index_inputs = None
+        if corpus is None:
+            index_inputs = [default_index_dir(ecfg, analyzer_from_config(ecfg).version) / "meta.json"]
+        status = "強制重跑" if force else grid_status(ecfg, exp, out_dir, queries_path, index_inputs)
+        if status == "skip":
+            log(f"[跳過] {name}：run 已存在且參數一致")
+            done["skipped"].append(name)
+            continue
+        if dry_run:
+            log(f"[待跑] {name}：{status}")
+            done["ran"].append(name)
+            continue
+        engine, load_s, info, inputs = cache.get(ecfg)
+        out, timing, _ = produce_run(ecfg, engine, model, name, queries_path, out_dir, [queries_path, *inputs], info,
+                                  extra={"grid": {k: exp[k] for k in exp if k in GRID_OVERRIDES}}, load_s=load_s)
+        log(f"[執行] {name}（{status}）：{timing['queries']} 個 query，p50 {timing['p50_ms']} ms → {out}")
+        done["ran"].append(name)
+    return done
+
+
+# ---------- `run` 子命令（T02-03、T04-03） ----------
+
+HELP = "排序模型 run：以正式引擎檢索 queries，寫出 TREC run 與 meta；--grid 依 [[experiments]] 批次執行（T04-03）"
+
+
 def add_arguments(parser) -> None:
     parser.add_argument("--model", choices=api.MODELS, required=False, help="排序模型（CONTRACTS §6）")
     parser.add_argument("--variant", default=None, help="run 名稱的 variant（預設：vsm／bm25 為 base，bm25f 為 w+權重）")
@@ -334,64 +676,40 @@ def add_arguments(parser) -> None:
     parser.add_argument("--corpus", type=Path, default=None,
                         help="在記憶體中由此 corpus 建索引（預設載入 [index] dir 下的索引）")
     parser.add_argument("--out-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
-    parser.add_argument("--grid", action="store_true", help="依 [[experiments]] 執行（T04-03，尚未實作）")
+    parser.add_argument("--grid", action="store_true", help="依 config 的 [[experiments]] 執行；已存在且一致的 run 跳過")
+    parser.add_argument("--only", nargs="+", default=(), help="--grid：只處理這些 run_name")
+    parser.add_argument("--force", action="store_true", help="--grid：一律重跑")
+    parser.add_argument("--dry-run", action="store_true", help="--grid：只列出會跑／跳過的 run")
 
 
 def run(args) -> int:
     import sys
-    import time
-
-    import numpy as np
 
     from qe_ir.config import load_config
-    from qe_ir.data import read_queries
-    from qe_ir.index import default_index_dir
 
-    if args.grid:
-        print("run --grid 尚未實作（T04-03）", file=sys.stderr)
-        return 2
-    if not args.model:
-        print("請指定 --model", file=sys.stderr)
-        return 2
     cfg = load_config()
     queries_path = args.queries or cfg.path("data", "processed_dir") / "queries.tsv"
+    out_dir = args.out_dir or cfg.path("paths", "runs_dir")
+    if args.grid:
+        try:
+            done = run_grid(cfg, out_dir=out_dir, queries_path=queries_path, corpus=args.corpus,
+                            only=getattr(args, "only", ()), force=getattr(args, "force", False),
+                            dry_run=getattr(args, "dry_run", False))
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"run --grid：{exc}", file=sys.stderr)
+            return 2
+        verb = "待跑" if getattr(args, "dry_run", False) else "執行"
+        print(f"{verb} {len(done['ran'])}、跳過 {len(done['skipped'])}、延後（QE）{len(done['deferred'])}")
+        return 0
+    if not args.model:
+        print("請指定 --model 或 --grid", file=sys.stderr)
+        return 2
     weights = cfg.get("rank", "field_weights")
     run_name = f"{cfg.get('data', 'dataset')}__{args.model}__none__{args.variant or default_variant(args.model, weights)}"
-    check_run_name(run_name)
-    depth = cfg.get("output", "depth")
-
-    t0 = time.perf_counter()
-    engine = api.open_engine("index", corpus_path=args.corpus, cfg=cfg)
-    t_load = time.perf_counter() - t0
-    queries = read_queries(queries_path)
-    engine.search({"__warmup__": 1.0}, args.model, k=1)  # impact 陣列在此計算，不算進 query 延遲
-    t_impact = time.perf_counter() - t0 - t_load
-    results, latency = {}, []
-    for q in queries:
-        s = time.perf_counter()
-        results[q["qid"]] = engine.search_text(q["query"], args.model, k=depth)
-        latency.append(time.perf_counter() - s)
-    lat = np.asarray(latency) * 1000
-    timing = {"load_s": round(t_load, 3), "impact_s": round(t_impact, 3), "queries": len(queries),
-              "total_s": round(float(lat.sum()) / 1000, 3), "p50_ms": round(float(np.percentile(lat, 50)), 3),
-              "p95_ms": round(float(np.percentile(lat, 95)), 3), "max_ms": round(float(lat.max()), 3)}
-
-    out = run_path(args.out_dir or cfg.path("paths", "runs_dir"), run_name)
-    write_run(out, results, run_name, depth)
-    if args.corpus is not None:
-        inputs, index_info = [queries_path, args.corpus], {"in_memory_from": str(args.corpus)}
-    else:
-        index_dir = default_index_dir(cfg, engine.analyzer_ver)
-        inputs = [queries_path, index_dir / "meta.json"]
-        index_info = {"dir": str(index_dir), "corpus_sha256": engine.index.meta.get("corpus", {}).get("sha256")}
-    meta = build_meta(run_name, cfg.data, cfg.get("output", "seed"), engine.analyzer_ver, inputs, root=cfg.root,
-                      extra={"model": args.model, "qe": "none", "k1": engine.k1, "b": engine.b,
-                             "field_weights": engine.field_weights, "depth": depth, "index": index_info,
-                             "timing": timing})
-    write_meta(out, meta)
-    empty = sum(1 for r in results.values() if not r)
-    print(f"已寫出 {out}（{len(queries)} 個 query，{empty} 個沒有結果）")
-    print(f"載入 {timing['load_s']} s、impact {timing['impact_s']} s；{len(queries)} 個 query 共 {timing['total_s']} s、"
+    engine, load_s, info, inputs = EngineCache(args.corpus).get(cfg)
+    out, timing, empty = produce_run(cfg, engine, args.model, run_name, queries_path, out_dir,
+                                     [queries_path, *inputs], info, load_s=load_s)
+    print(f"已寫出 {out}（{timing['queries']} 個 query，{empty} 個沒有結果）")
+    print(f"載入 {timing['load_s']} s、impact {timing['impact_s']} s；{timing['queries']} 個 query 共 {timing['total_s']} s、"
           f"p50 {timing['p50_ms']} ms、p95 {timing['p95_ms']} ms、max {timing['max_ms']} ms")
     return 0
-

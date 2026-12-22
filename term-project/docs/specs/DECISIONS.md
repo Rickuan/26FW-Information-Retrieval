@@ -12,7 +12,7 @@
 | D-03 | 測試框架、位置、命名與匯入方式 | 見 [CONTRACTS §1.2](CONTRACTS.md#12-測試規則) | ✅ | 全部 |
 | D-04 | 目錄結構、設定檔、入口與輸出目錄 | 以 HW3 為範本：程式只放 `src/`（入口 `src/main.py` + 平放的 `src/qe_ir/`）；無 Makefile、`scripts/`、`notebooks/`、`tests/`；`config.toml`（含實驗網格 `[[experiments]]`）+ 不進版控的 `config.local.toml`（範例檔 `config.local.toml.example`）；fixture 放 `fixtures/`；原始資料放 `dataset/raw/`（手動下載），衍生產物放 `output/`（[CONTRACTS §1](CONTRACTS.md#1-目錄結構)） | ✅ | T00-01 |
 | D-05 | 交接產物（`output/expansions/`、`output/cache/llm/`）的版控與交接方式 | 建議兩目錄進版控（估計必做約 4–5 MB），其餘 `output/` 仍 ignore；備案為 GitHub Release 附件。與根目錄 `AGENTS.md` §7.2 衝突，需確認例外。`output/cache/llm_demo/` 一律不進版控（[CONTRACTS §1.1](CONTRACTS.md#11-交接產物的版控)） | ⏳ | T00-01、T03-01、T08-02 |
-| D-06 | 運算資源（RAM、磁碟）、Python 版本 | 假設僅 CPU；Python 依 repo 設定 | ⏳ | T04-04 |
+| D-06 | 運算資源（RAM、磁碟）、Python 版本 | 僅 CPU；效率數字附 CPU 型號、RAM、Python 版本，不跨機器比較 | ✅ | T04-04 |
 | D-07 | 報告語言、格式與交付規範 | 依課程規定 | ⏳ | T08-01、T08-04 |
 | D-08 | 資料授權與引用（WANDS） | MIT License；來源 commit、引用格式記錄於 [DATA.md](DATA.md) | ✅ | T01-01 |
 | D-09 | 文件欄位組成 | 分欄位 name、class、category（保留 `/` 分層）、description、features，外加串接欄位 `contents`（依 T01-01 確認欄位存在）；T01 的處理規則見決策紀錄 2026-12-15 | ✅ | T01-02 |
@@ -22,12 +22,21 @@
 | D-13 | BM25F 兩種變體的定義；idf；VSM 權重方案 | 依 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)，b_f = b；BM25 類 idf = ln(1 + (N − df + 0.5)/(df + 0.5))，df 與 N 取自 contents；VSM 為文件端 ltc、query 端乘 idf（見決策紀錄 2026-12-11） | ✅ | T00-03、T02-03、T02-04 |
 | D-14 | Pyserini／Java 的用途與安裝 | 只用於 BM25 驗證與選配的 RM3 交叉驗證；JDK 21，由成員 A 在本機安裝；Pyserini 只在本機安裝（verify 分組），安裝困難時改為直接呼叫 Anserini jar | ✅ | T02-06 |
 | D-15 | Pyserini 比對的門檻 | WANDS 480 query 平均：top-10／top-100 重疊率 ≥ 0.90、Kendall τ ≥ 0.80、\|ΔnDCG@10\| ≤ 0.01；同分文件先以相同規則排序；未達門檻時停下調查並回報，不自動判定失敗（決策紀錄 2026-12-15） | ✅ | T02-06、T02-07 |
+<<<<<<< HEAD
 | D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分、固定 seed | ⏳ | T04-06 |
 | D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | Google AI Studio（Gemini API Free Tier）透過 `openai` SDK（`llm` 選配分組）呼叫 OpenAI-compatible 端點；`temperature = 0`、`max_budget_usd = 0.0`；API key 走環境變數（`config.local.toml` `[llm] api_key_env`） | ✅ | T05-01、T05-02 |
 | D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文 + 結構化 JSON（`keywords` 8～12 詞、`pseudo_doc` 1～2 句）+ 1-shot 跨品類自編電商例子（非家具）；嚴禁使用任何 WANDS 480 query 或 qrels | ✅ | T05-02 |
 | D-19 | λ_llm 預設值 | `lambda_llm = 0.5`、`llm_keywords_weight = 0.6`（`keywords` / `pseudo_doc` 各自 `analyze()` 一次並正規化後按 `0.6 / 0.4` 混合） | ✅ | T05-04、T05-07、T05-09 |
 | D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | `fb_docs = 10`、`fb_terms = 20`、`lambda_rocchio = 0.6`、`gamma = 0.0`、`feedback_model = "bm25"`；文件向量權重採 `tf · idf` | ✅ | T05-05 |
 | D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | `fb_docs = 10`、`fb_terms = 20`、`lambda_rm3 = 0.5`、`feedback_model = "bm25"`；`P(d\|q)` 以 feedback BM25 分數線性正規化、`P(w\|d)` 採 MLE | ✅ | T05-06 |
+=======
+| D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分；seed 取 `[output] seed`（42）；query 366 照常分配 | ✅ | T04-06 |
+| D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | 小型快速模型、低溫度；上限由 B 決定 | ⏳ | T05-01、T05-02 |
+| D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文；不得使用任何 test query（即全部 480 個 query） | ⏳ | T05-02 |
+| D-19 | λ_llm 預設值 | — | ⏳ | T05-04、T05-07、T05-09 |
+| D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | — | ⏳ | T05-05 |
+| D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | — | ⏳ | T05-06 |
+>>>>>>> origin/main
 | D-22 | QE 是否疊在 BM25F 上 | 由 A、B 共同決定是否做；若做，由 B 執行 | ⏳ | T05-12 |
 | D-23 | 分級映射與二元門檻；qrels 去重；無相關文件的 query | 預設值，可在 config 修改：映射見 [CONTRACTS §10](CONTRACTS.md#10-評估協議)；去重取最高 grade；query 366 照實保留（決策紀錄 2026-12-15） | ✅（預設值） | T06-01、T01-03、T01-04、T06-02 |
 | D-24 | 指標集合與 MAP 截斷深度 | nDCG@10、Recall@100、MAP、judged@10；`map_depth = 1000`（與 run 深度一致） | ✅ | T06-02 |
@@ -41,6 +50,8 @@
 | D-32 | T02 新增依賴與分組 | numpy → core；pyserini → verify（只在本機安裝）；ranx → dev（CI 會安裝） | ✅ | T02-02、T02-06、T02-07 |
 | D-33 | API.md 新增 `open_engine("index")` | 只新增 kind，簽名不變；`corpus_path` 為 None 時載入磁碟索引，有給時在記憶體中建索引 | ✅ | T02-03 |
 | D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
+| D-35 | T04 排序實驗的呈現方式 | 主表檢定 nDCG@10、Recall@100、MAP（各一個 Holm family），judged@10 不檢定；condensed-list 只作表下對照列；表格產物登記於 [CONTRACTS §2](CONTRACTS.md#2-資料契約)；`docs/reports/experiments.md` 進版控（見決策紀錄 2026-12-19） | ✅ | T04-01、T04-02、T04-08 |
+| D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ⏳ A 端（`verify.py`）已修正並重算 D-15、D-34；B 端（`evaluate.py`）待修 | T04-01、T06-02 |
 
 ## 決策紀錄
 
@@ -86,6 +97,11 @@
 | 2026-12-16 | D-24 | `map_depth = 1000`，對應 TREC / `ranx` `map@1000` | 與 `[output] depth = 1000` 及 T02-07 健全性檢查口徑一致 |
 | 2026-12-16 | D-26 | `sig_test = "ttest"`（同時支援 `"fisher"` 置換檢定）、`alpha = 0.05`、`mtc_method = "holm"`（支援 `"none"` 關閉） | paired t-test 為標準 IR 顯著性檢定，搭配 Holm-Bonferroni 控制多方法比較之 family-wise error rate |
 | 2026-12-16 | D-27 | `win_tie_epsilon = 0.01`（`\|Δ nDCG@10\| < ε` 視為平手） | 過濾微小數值波動，供 T07-01 贏/輸/平分析共用 |
+| 2026-12-19 | D-06 | 僅 CPU；效率數字（T04-04）附 CPU 型號、RAM、Python 版本，不跨機器比較 | 兩位成員機器不同，延遲只在同一台機器上比較才有意義 |
+| 2026-12-19 | D-16 | 5-fold CV 隨機切分，seed 取 `[output] seed`（42）；query 366（無相關文件）照常分配到 fold | 480 個 query 無天然分組；固定 seed 可重現；排除 query 366 會讓 CV 與主表的 query 集合不同 |
+| 2026-12-19 | D-35 | (1) T04-01 主表 baseline 為 bm25；nDCG@10、Recall@100、MAP 各以 B 的 `significance_test()` 檢定（ttest、α = 0.05、Holm，每個指標一個 family，m = 3），judged@10 只描述；(2) condensed-list nDCG@10（B 的 `evaluate_condensed()`）只放表下對照列，結論以標準評估為準；(3) `rank_models.{md,csv}` 登記於 CONTRACTS §2；(4) `docs/reports/experiments.md`（T04-02）進版控，fixture 版只在測試暫存目錄產生；根目錄 AGENTS §7.2 只規範 `output/`，不需例外；(5) T04-08 的 k1 敏感度擴及 bm25f_a（只加 k1 一維） | (1) RQ3 需要三個指標的結論，B 的 `format_markdown_table()` 只檢定主指標；(2) 避免讀者把 condensed 當主指標；(3) T08-03 會讀這份表；(5) 驗證「k1 未針對 BM25F-a 調整」的假設（plans/T04-experiments.md §4 H3） |
+| 2026-12-19 | D-36 | ranx 依分數重排、同分順序不依契約：B 的 `evaluate_run()` 與 A 的 `verify.py`（`effectiveness()`、`ndcg10()`）都直接把分數交給 ranx；`judged_at_k()` 以原始 float 排序，與 `api.sort_key`（四捨五入 6 位）不同。修法：交給 ranx 前一律先依 `api.sort_key` 排序（以名次換算的遞減分數傳入），全系統只有一套同分規則。A 的部分在 T04-01 修正（第 0 步）並重算 D-15、D-34；B 的部分由成員 A 於 PR 建議 B 採用相同作法 | WANDS 同分多（top-100 同分比例 0.119，D-15），會影響 nDCG@10、MAP；同一份 run 在不同模組評估應得到相同數字 |
+| 2026-12-19 | D-15、D-34 | （D-36 修正後重算，`analyzer_ver` a2-e6fa669f1b33）`verify.py` 交給 ranx 前改依 `api.sort_key` 排序並以名次分數傳入。**D-15**：重疊率與 τ 不受影響（本來就先以 `api.sort_key` 重排）；nDCG@10 我方 0.709166 → 0.709162、Pyserini 0.708625 → 0.708539、Δ +0.00054 → +0.00062，**四項仍皆達到門檻**。**D-34**：我方 nDCG@10 0.7092（同上）、Recall@100 0.3797、MAP 0.5740、judged@10 0.8098 皆不變（四捨五入 4 位）；Pyserini nDCG@10 0.7086 → 0.7085、Recall@100 0.3792 → 0.3791、MAP 0.5734 不變；oracle、隨機 run 不變；仍 **0 個 FAIL**，query 424 仍為唯一相差 > 0.1 的 query（+0.104）。結論不變，baseline 仍可作為比較基準 | 同分只影響極少數位於截斷邊界的文件；Pyserini 受影響較多是因為其同分比例高（top-100 0.395 vs 我方 0.119）。實驗：ranx 對長串同分文件的排序不穩定（1000 篇同分時不保留輸入順序），且只差 6 位小數以下的分數依原始 float 排序，與契約不符 |
 | 2026-12-19 | D-17 | Google AI Studio（Gemini API Free Tier）透過 `openai` SDK（`pyproject.toml` 選配分組 `llm`）呼叫 OpenAI-compatible 端點（`https://generativelanguage.googleapis.com/v1beta/openai/`）；`temperature = 0.0`、`max_budget_usd = 0.0`、`max_retries = 3`；API key 優先讀 `config.local.toml` `[llm] api_key_env` 指定的環境變數，未設則回退 `[llm] api_key`（不入版控）；實際 `model` id 與 `rate_limit_rpm` 於呼叫 API 前對照 AI Studio 後台填入 | 免綁卡、保持 provider-agnostic（換供應商只改 `base_url`／`model`），不影響 core／CI 依賴 |
 | 2026-12-19 | D-18 | Prompt 採英文 + 結構化 JSON（`keywords`：8～12 個同義詞／子分類／材質風格詞；`pseudo_doc`：1～2 句客觀商品頁描述）+ 1-shot 跨品類自編電商例子（如 `wireless noise cancelling headphones`，非家具）；嚴禁包含任何 WANDS 480 query 或 qrels | 結構化輸出利於後續 `T05-13` 以同一份快取做組成消融；跨品類 1-shot 穩定格式且零資料洩漏 |
 | 2026-12-19 | D-19 | `lambda_llm = 0.5`（`final = 0.5·orig + 0.5·expansion`），`llm_keywords_weight = 0.6`（`keywords` / `pseudo_doc` 分別 `analyze()` 一次並各自正規化後按 `0.6 / 0.4` 混合，缺一欄則用另一欄 100%） | 主表固定值，避免調參；`λ` 敏感度放 `T05-09`，組成消融放 `T05-13` |

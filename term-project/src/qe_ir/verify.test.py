@@ -146,15 +146,16 @@ class CollectionTest(unittest.TestCase):
 class SanityTest(unittest.TestCase):
     """T02-07：健全性檢查的元件與 fixture 端對端（Pyserini run 不存在時該項 SKIP）。"""
 
-    QRELS = {"q1": {"a": 2, "b": 1, "c": 0}, "q2": {"x": 0}}
+    # docid 用 2 個字元（與 fixture 同寬）：ranx 依 docid 字串寬度分別以 numba 編譯，換寬度會多花數秒
+    QRELS = {"q1": {"d1": 2, "d2": 1, "d3": 0}, "q2": {"d9": 0}}
 
     def test_judged_at_k(self) -> None:
-        res = {"q1": [("a", 3.0), ("z", 2.0), ("c", 1.0)], "q2": []}
+        res = {"q1": [("d1", 3.0), ("d8", 2.0), ("d3", 1.0)], "q2": []}
         self.assertEqual(vf.judged_at_k(res, self.QRELS, 10), {"q1": 0.2, "q2": 0.0})
         self.assertEqual(vf.judged_at_k(res, self.QRELS, 2), {"q1": 0.5, "q2": 0.0})
 
     def test_oracle_and_random_runs(self) -> None:
-        self.assertEqual(vf.oracle_run(self.QRELS), {"q1": [("a", 2.0), ("b", 1.0)], "q2": []})
+        self.assertEqual(vf.oracle_run(self.QRELS), {"q1": [("d1", 2.0), ("d2", 1.0)], "q2": []})
         r1 = vf.random_run([str(i) for i in range(50)], ["q1", "q2"], 10, seed=42)
         self.assertEqual(r1, vf.random_run([str(i) for i in range(50)], ["q1", "q2"], 10, seed=42))
         self.assertEqual([len(v) for v in r1.values()], [10, 10])
@@ -164,9 +165,33 @@ class SanityTest(unittest.TestCase):
         means, per = vf.effectiveness(vf.oracle_run(self.QRELS), self.QRELS, threshold=1)
         self.assertEqual(per["ndcg@10"], {"q1": 1.0, "q2": 0.0})
         self.assertEqual(means["ndcg@10"], 0.5)  # 沒有相關文件的 q2 以 0 計入
-        _, per2 = vf.effectiveness({"q1": [("b", 2.0), ("a", 1.0)]}, self.QRELS, threshold=2)
-        self.assertEqual(per2["recall@100"]["q1"], 1.0)  # 門檻 2：只有 a 相關
+        _, per2 = vf.effectiveness({"q1": [("d2", 2.0), ("d1", 1.0)]}, self.QRELS, threshold=2)
+        self.assertEqual(per2["recall@100"]["q1"], 1.0)  # 門檻 2：只有 d1 相關
         self.assertEqual(per2["map"]["q1"], 0.5)
+
+    def test_ties_follow_sort_key(self) -> None:
+        """D-36：交給 ranx 前依 `api.sort_key` 排序；ranx 自己的同分順序與契約不同。"""
+        # docid 寬度沿用 fixture 已有的 2、3 個字元（避免 ranx 為新寬度重新編譯）
+        qrels = {"near": {"10": 2}, "long": {"100": 1}}
+        docs = [str(i) for i in range(100, 1000)]
+        res = {
+            # 分數只差 1e-9：四捨五入 6 位後同分 → docid 字串升冪，"10" 排第一
+            "near": [("11", 1.0 + 1e-9), ("10", 1.0)],
+            # 900 篇完全同分 → "100" 排第一（ranx 的排序不穩定，不保留輸入順序）
+            "long": [(d, 1.0) for d in docs],
+        }
+        self.assertEqual(vf.ndcg10(res, qrels), {"near": 1.0, "long": 1.0})
+        _, per = vf.effectiveness(res, qrels, threshold=1)
+        self.assertEqual(per["ndcg@10"], {"near": 1.0, "long": 1.0})
+        self.assertEqual(per["map"], {"near": 1.0, "long": 1.0})
+
+    def test_ranx_run_ranks(self) -> None:
+        run = vf.ranx_run({"q": [("b", 1.0), ("a", 1.0), ("c", 2.0)], "e": []}, ["q", "e", "missing"])
+        self.assertEqual(list(run["q"]), ["c", "a", "b"])
+        self.assertGreater(run["q"]["c"], run["q"]["a"])
+        self.assertGreater(run["q"]["a"], run["q"]["b"])
+        self.assertEqual(run["e"], {})
+        self.assertEqual(run["missing"], {})
 
     def _cfg(self, tmp: str):
         from qe_ir.config import Config

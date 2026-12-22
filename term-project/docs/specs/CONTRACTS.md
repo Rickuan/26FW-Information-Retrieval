@@ -131,6 +131,7 @@ term-project/
 | 指標 | `output/eval/metrics.csv` | `run_name,metric,value` | T06-04（B） |
 | 逐 query 指標 | `output/eval/per_query.csv` | `run_name,qid,metric,value` | T06-02（B）→ T07（B）、T03-02（A）、T04（A） |
 | Pyserini 驗證 | `output/eval/verify/pyserini_compare.csv` | `query_set,metric,value`（§9-2 的指標） | T02-06（A）→ T08-01 |
+| 排序模型比較表 | `output/eval/tables/rank_models.csv`（另有同內容的 `rank_models.md` 供報告使用） | `run_name,metric,value,delta,raw_p,adj_p,is_sig`；`metric ∈ {ndcg@10, recall@100, map@{map_depth}, judged@10, ndcg@10_condensed}`；`delta` 為與 baseline（`wands__bm25__none__base`）之差；p 值只填 nDCG@10、Recall@100、MAP 的非 baseline 列（每個指標一個 Holm family），其餘留空；`is_sig` 為 `true`／`false`／空；由 `rank-report models` 重生（D-35） | T04-01（A）→ T08-03（共同） |
 | 效率 | `output/eval/efficiency.csv` | `item,value,unit`（索引大小、建索引時間、query 延遲 p50/p95） | T04-04（A）→ T08-01 |
 
 ## 3. Expansion 格式與正規化規則

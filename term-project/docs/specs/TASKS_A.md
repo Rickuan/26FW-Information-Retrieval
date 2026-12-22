@@ -22,7 +22,7 @@
 | T02-06 | Pyserini 驗證：pretokenized 索引建構 + 比對 | T02-01、T02-03 | fixture 上可建索引並查詢（k1、b 同 CONTRACTS §6）；產出 `output/eval/verify/pyserini_compare.csv`（CONTRACTS §9-2 的指標）；WANDS 結果與差異來源寫入 DECISIONS，明示是否達 D-15 門檻 |
 | T02-07 | **Baseline 健全性檢查**（對照 T02-06 與 ranx） | T02-03、T02-06 | 腳本在 fixture 上可跑通；WANDS 結論寫入 DECISIONS；異常即停 |
 | T03-01 | Web demo 核心：輸入 query，BM25／Rocchio／LLM 三欄並排；即時 LLM | T02-05、T05-05（B）、T05-08（B） | 以 fixture 索引 + 假 expansion jsonl + stub `expand()` + Mock LLM client 本機啟動，測試客戶端 smoke test 通過；480 個 WANDS query 的 LLM 欄讀正式快取；非 WANDS query 觸發即時呼叫並只寫入 demo 快取，正式快取未被寫入（CONTRACTS §9-7）；框架依 D-29；`uv run python src/main.py demo` 啟動；模板（若需要）放 `src/templates/` |
-| T04-01 | 排序模型比較主表（VSM、BM25、BM25F-a、BM25F-b）+ 顯著性 | T02-04、T06-02（B）、T06-03（B） | 表可由指令重生；B 的工具完成前以 ranx 替代 |
+| T04-01 | 排序模型比較主表（VSM、BM25、BM25F-a、BM25F-b）+ 顯著性 | T02-04、T06-02（B）、T06-03（B） | 表可由指令重生；B 的工具完成前以 ranx 替代；`verify.py` 交給 ranx 前依 `api.sort_key` 排序（D-36），並重算 D-15、D-34 寫入 DECISIONS |
 | T04-02 | 實驗登錄表自動產生（run → config → git hash → `analyzer_ver` → 指標） | T00-04、T06-04（B） | `docs/reports/experiments.md` 可由 fixture run 與假 `metrics.csv` 重生 |
 
 ## 加分（依 [OVERVIEW](../OVERVIEW.md#加分依優先順序時間不足時從尾端開始刪) 的順序）

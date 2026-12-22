@@ -17,7 +17,8 @@ T02-06（plans/T02-ranking.md §4、D-15）：
 
 T02-07（plans/T02-ranking.md §5）：`verify sanity` 檢查 baseline run（輸出 `sanity.csv`）：
 - run 格式、`analyzer_ver` 是否為目前版本、覆蓋率（沒有結果、不足 depth 筆的 query）；
-- 指標：nDCG@10（分級）、Recall@100、MAP（依 `[eval] binary_threshold` 二元化）以 ranx 計算，
+- 指標：nDCG@10（分級）、Recall@100、MAP（依 `[eval] binary_threshold` 二元化）以 ranx 計算
+  （交給 ranx 前依 `api.sort_key` 排序並換成名次分數，D-36），
   judged@10 自行計算（top-10 中有標註的比例，除以 10）；與 Pyserini run 並列；
 - 評估流程自我檢查：oracle run（依 qrels grade 排序）的 nDCG@10 在有相關文件的 query 上必須為 1；
   隨機 run（seed 取自 `[output] seed`）為下限，我方必須高於它；
@@ -199,12 +200,26 @@ def pyserini_search(index_dir: Path, queries: Mapping[str, list[str]], k1: float
 
 # ---------- 比對 ----------
 
+def ranx_run(results: Mapping[str, Ranked], qids: Sequence[str]) -> dict[str, dict[str, float]]:
+    """轉成 ranx 的輸入：先以 `api.sort_key` 排序，再以名次換算的遞減分數（n − rank）取代原分數（D-36）。
+
+    ranx 依分數重排且排序不穩定：同分文件的順序不保證是契約的 docid 升冪，只差 6 位小數以下的分數
+    也會依原始 float 排序。換成名次分數後，ranx 的順序與引擎、run 檔一致。
+    """
+    out: dict[str, dict[str, float]] = {}
+    for q in qids:
+        ranked = resort(results.get(q, []))
+        n = len(ranked)
+        out[q] = {d: float(n - r) for r, (d, _) in enumerate(ranked)}
+    return out
+
+
 def ndcg10(results: Mapping[str, Ranked], qrels: Mapping[str, Mapping[str, int]]) -> dict[str, float]:
     """逐 query nDCG@10（ranx，線性 gain）；沒有結果的 query 為 0。只計算 qrels 中的 query。"""
     from ranx import Qrels, Run, evaluate
 
     qr = Qrels({q: dict(v) for q, v in qrels.items()})
-    run = Run({q: {d: s for d, s in results.get(q, [])} for q in qrels})
+    run = Run(ranx_run(results, list(qrels)))
     evaluate(qr, run, "ndcg@10", make_comparable=True)
     return {q: float(v) for q, v in run.scores["ndcg@10"].items()}
 
@@ -449,7 +464,7 @@ def effectiveness(results: Mapping[str, Ranked], qrels: Mapping[str, Mapping[str
     graded = Qrels({q: dict(v) for q, v in qrels.items()})
     binary = Qrels({q: {d: int(g >= threshold) for d, g in v.items()} for q, v in qrels.items()})
 
-    nonempty = {q: {d: s for d, s in results.get(q, [])} for q in qrels if results.get(q)}
+    nonempty = ranx_run(results, [q for q in qrels if results.get(q)])
     per: dict[str, dict[str, float]] = {}
     for metric, qr in (("ndcg@10", graded), ("recall@100", binary), ("map", binary)):
         per[metric] = {q: 0.0 for q in qrels}  # 沒有結果的 query 為 0（ranx 不接受全空的 run）
