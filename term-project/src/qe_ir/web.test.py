@@ -89,6 +89,42 @@ class SearchServiceTest(unittest.TestCase):
             self.assertEqual(results["rocchio"].status, "pending")
         self.assertEqual(self.service.depth, 1000)
 
+    def test_labels(self) -> None:
+        self.assertEqual(self.service.grade_labels, {2: "Exact", 1: "Partial", 0: "Irrelevant"})
+        self.assertEqual(self.service.label("0", "25"), "Exact")
+        self.assertEqual(self.service.label("0", "12"), "Partial")
+        self.assertEqual(self.service.label("0", "10"), "Irrelevant")
+        self.assertEqual(self.service.label("0", "30"), web.UNJUDGED)
+        self.assertIsNone(self.service.label(None, "25"))
+
+    def test_ndcg10_uses_evaluate_run(self) -> None:
+        from qe_ir import evaluate
+
+        qrels = load_qrels()
+        for qid in ("0", "3", "7", "12"):
+            text = self.service.query_by_qid[qid]
+            results = self.service.search(text, qid)
+            ndcg = self.service.ndcg10(results, qid)
+            self.assertEqual(set(ndcg), {"bm25", "bm25f_b"})  # pending／error 欄沒有 nDCG
+            for col, value in ndcg.items():
+                with self.subTest(qid=qid, col=col):
+                    _, per_q = evaluate.evaluate_run({qid: list(results[col].ranked)}, {qid: qrels[qid]})
+                    self.assertEqual(value, per_q["ndcg@10"][qid])
+                    self.assertGreaterEqual(value, 0.0)
+        self.assertEqual(self.service.ndcg10(self.service.search("red sofa", None), None), {})
+
+    def test_warm_up_runs_first_query(self) -> None:
+        with mock.patch.object(self.service, "ndcg10", wraps=self.service.ndcg10) as ndcg:
+            self.service.warm_up()
+        ndcg.assert_called_once()
+        self.assertEqual(ndcg.call_args.args[1], load_queries()[0]["qid"])
+
+    def test_badge(self) -> None:
+        self.assertEqual(web.badge("Exact"), ":green-badge[Exact]")
+        self.assertEqual(web.badge("Partial"), ":orange-badge[Partial]")
+        self.assertEqual(web.badge("Irrelevant"), ":red-badge[Irrelevant]")
+        self.assertEqual(web.badge(web.UNJUDGED), ":gray-badge[未標註]")
+
     def test_resolve_qid(self) -> None:
         self.assertEqual(self.service.resolve_qid("red sofa"), "0")
         self.assertEqual(self.service.resolve_qid("  Red  Sofa "), "0")
@@ -185,9 +221,31 @@ class PageTest(unittest.TestCase):
         for rank, (card, (docid, score)) in enumerate(zip(cards, bm25), 1):
             self.assertTrue(card.label.startswith(f"#{rank}"))
             self.assertIn(f"{score:.4f}", card.label)
-        captions = [c.value for c in at.columns[0].caption]
-        self.assertIn(f"BM25F-b #{bm25f.index(bm25[0][0]) + 1}", captions)
+        captions = [c.value for c in at.columns[0].caption]  # 第 4 步起卡片下方為「徽章　跨欄名次」
+        self.assertTrue(any(c.endswith(f"BM25F-b #{bm25f.index(bm25[0][0]) + 1}") for c in captions), captions)
         self.assertEqual([c.value for c in at.columns[2].caption], ["尚未實作"])
+
+    def test_select_wands_query_searches_with_labels_and_ndcg(self) -> None:
+        at = self.page()
+        at.selectbox(key="wands_qid").select("0").run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.text_input(key="query_text").value, "red sofa")
+        self.assertIn("qid 0", at.caption[0].value)
+        service = web.SearchService.from_config(stub_config())
+        results = service.search("red sofa", "0")
+        ndcg = service.ndcg10(results, "0")
+        for i, col in enumerate(["bm25", "bm25f_b"]):
+            self.assertEqual([m.value for m in at.columns[i].markdown if "nDCG@10" in m.value],
+                             [f"**nDCG@10** {ndcg[col]:.4f}"])
+            footers = [c.value for c in at.columns[i].caption if "badge[" in c.value]
+            expected = [web.badge(service.label("0", d)) for d, _ in results[col].ranked[:10]]
+            self.assertEqual([f.split("　")[0] for f in footers], expected)
+        self.assertFalse([m for m in at.columns[2].markdown if "nDCG" in m.value])  # 尚未實作的欄
+
+    def test_free_text_has_no_labels_or_ndcg(self) -> None:
+        at = self.search(self.page(), "red velvet")
+        self.assertFalse([m for m in at.markdown if "nDCG" in m.value])
+        self.assertFalse([c for c in at.caption if "badge[" in c.value])
 
     def test_zero_results(self) -> None:
         at = self.search(self.page(), "zzzz")

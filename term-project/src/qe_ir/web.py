@@ -34,6 +34,8 @@ QE_COLUMNS = ("rocchio", "llm")
 COLUMN_LABELS = {"vsm": "VSM", "bm25": "BM25", "bm25f_a": "BM25F-a", "bm25f_b": "BM25F-b",
                  "rocchio": "Rocchio", "llm": "LLM"}
 ENGINES = ("stub", "index")
+UNJUDGED = "未標註"
+BADGE_COLORS = {"Exact": "green", "Partial": "orange", "Irrelevant": "red", UNJUDGED: "gray"}
 
 
 # ---------- 設定 ----------
@@ -126,6 +128,11 @@ def md_escape(text: str) -> str:
     return "".join("\\" + ch if ch in _MD_SPECIAL else ch for ch in text)
 
 
+def badge(label: str) -> str:
+    """標註徽章（Streamlit Markdown `:color-badge[...]`）；不在 BADGE_COLORS 的標籤用灰色。"""
+    return f":{BADGE_COLORS.get(label, 'gray')}-badge[{md_escape(label)}]"
+
+
 def normalize_query(text: str) -> str:
     """比對 WANDS query 用：去頭尾與多餘空白、轉小寫（不是斷詞，斷詞一律走 analyze）。"""
     return " ".join(text.split()).lower()
@@ -137,10 +144,19 @@ class SearchService:
     """demo 的後端：引擎、queries、qrels；UI 只透過它取資料。"""
 
     def __init__(self, engine: api.Engine, queries: list[dict[str, str]],
-                 qrels: dict[str, dict[str, int]], settings: DemoSettings, depth: int) -> None:
-        """depth：每欄算到第幾名（`[output] depth`，與 run 檔相同）；跨欄名次與 nDCG 用完整名次。"""
+                 qrels: dict[str, dict[str, int]], settings: DemoSettings, depth: int,
+                 grade_labels: dict[int, str], eval_kwargs: dict[str, Any] | None = None) -> None:
+        """
+        Args:
+            depth: 每欄算到第幾名（`[output] depth`，與 run 檔相同）；跨欄名次與 nDCG 用完整名次。
+            grade_labels: grade → 標註名稱（`[eval] grade_map` 反查，例：2 → "Exact"）。
+            eval_kwargs: 傳給 B 的 `evaluate.evaluate_run`（binary_threshold、map_depth，取自 `[eval]`）。
+        """
         self.engine = engine
         self.depth = depth
+        self.grade_labels = dict(grade_labels)
+        self.eval_kwargs = dict(eval_kwargs or {})
+        self.query_by_qid = {q["qid"]: q["query"] for q in queries}
         self.queries = queries
         self.qrels = qrels
         self.settings = settings
@@ -161,11 +177,52 @@ class SearchService:
             data_dir = cfg.path("data", "processed_dir")
         queries = data.read_queries(data_dir / "queries.tsv")
         qrels = evaluate.load_qrels_dict(data_dir / "qrels.tsv")
-        return cls(engine, queries, qrels, settings, int(cfg.get("output", "depth")))
+        grade_labels = {int(g): label for label, g in cfg.get("eval", "grade_map").items()}
+        ecfg = evaluate.eval_settings(cfg)
+        eval_kwargs = {"binary_threshold": int(ecfg["binary_threshold"]), "map_depth": int(ecfg["map_depth"])}
+        return cls(engine, queries, qrels, settings, int(cfg.get("output", "depth")), grade_labels, eval_kwargs)
 
     def resolve_qid(self, text: str) -> str | None:
         """自由輸入的文字等於某個 WANDS query（normalize 後）時回傳其 qid，否則 None。"""
         return self._qid_by_text.get(normalize_query(text))
+
+    def label(self, qid: str | None, docid: str) -> str | None:
+        """WANDS query 上文件的標註（Exact／Partial／Irrelevant／未標註）；自由輸入回傳 None。"""
+        if qid is None:
+            return None
+        grade = self.qrels.get(qid, {}).get(docid)
+        return UNJUDGED if grade is None else self.grade_labels.get(grade, str(grade))
+
+    def has_relevant(self, qid: str) -> bool:
+        return any(g > 0 for g in self.qrels.get(qid, {}).values())
+
+    def ndcg10(self, results: dict[str, ColumnResult], qid: str | None) -> dict[str, float]:
+        """各 ok 欄的 nDCG@10，以 B 的評估工具（T06-02 `evaluate_run`）用完整名次計算；自由輸入回傳 {}。"""
+        from qe_ir import evaluate
+
+        if qid is None or qid not in self.qrels:
+            return {}
+        out = {}
+        for col, r in results.items():
+            if r.status == "ok":
+                _, per_query = evaluate.evaluate_run({qid: list(r.ranked)}, {qid: self.qrels[qid]},
+                                                     **self.eval_kwargs)
+                out[col] = per_query["ndcg@10"][qid]
+        return out
+
+    def warm_up(self) -> None:
+        """啟動時以第一個 query 完整跑一次，第一個真正的查詢才不會慢。
+
+        一次性的初始化：ranx／numba 編譯（約 2～3 s）、各排序模型的計分陣列、`doc()` 載入 corpus。
+        """
+        if not self.queries:
+            return
+        q = self.queries[0]
+        results = self.search(q["query"], q["qid"])
+        self.ndcg10(results, q["qid"])
+        for r in results.values():
+            for docid, _ in r.ranked[:1]:
+                self.engine.doc(docid)
 
     def column(self, name: str, text: str, qid: str | None) -> ColumnResult:
         """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 於第 6 步接上（目前 pending）。"""
@@ -181,7 +238,9 @@ class SearchService:
 # ---------- UI（Streamlit） ----------
 
 def _load_service(overrides_json: str, use_local: bool) -> SearchService:
-    return SearchService.from_config(demo_config(json.loads(overrides_json), use_local))
+    service = SearchService.from_config(demo_config(json.loads(overrides_json), use_local))
+    service.warm_up()
+    return service
 
 
 def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None:
@@ -194,31 +253,51 @@ def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None
     settings = service.settings
 
     st.title("Query expansion demo")
+    st.selectbox("WANDS query（選取後直接查詢）", [None, *service.query_by_qid], key="wands_qid",
+                 format_func=lambda q: "—" if q is None else f"{q}　{service.query_by_qid[q]}",
+                 on_change=_on_select_query, args=(service.query_by_qid,))
     with st.form("query"):
         text = st.text_input("Query", key="query_text")
         submitted = st.form_submit_button("搜尋")
-    if submitted:  # 只有送出才查詢；其他互動（展開卡片等）造成的 rerun 沿用 session_state 的結果
+    submitted = submitted or st.session_state.pop("select_submit", False)
+    if submitted:  # 只有送出（或選取 WANDS query）才查詢；其他互動（展開卡片等）造成的 rerun 沿用 session_state 的結果
         st.session_state.pop("active", None)
         if text.strip():
             qid = service.resolve_qid(text)
             with st.spinner("查詢中…"):
-                st.session_state["active"] = (text.strip(), qid, service.search(text.strip(), qid))
+                results = service.search(text.strip(), qid)
+                st.session_state["active"] = (text.strip(), qid, results, service.ndcg10(results, qid))
         else:
             st.warning("請輸入 query")
     active = st.session_state.get("active")
     if active is None:
         return
-    text, qid, results = active
+    text, qid, results, ndcg = active
     st.caption(f"「{md_escape(text)}」：" + (f"WANDS query（qid {qid}）" if qid is not None else "自由輸入"))
+    if qid is not None and not service.has_relevant(qid):
+        st.caption("此 query 在 qrels 中沒有任何相關文件，nDCG@10 一律為 0")
 
     for col, name in zip(st.columns(len(settings.columns), border=True), settings.columns):
         with col:
             st.subheader(COLUMN_LABELS[name])
-            _render_column(st, service, results, name)
+            if name in ndcg:
+                st.markdown(f"**nDCG@10** {ndcg[name]:.4f}")
+            _render_column(st, service, results, name, qid)
 
 
-def _render_column(st: Any, service: SearchService, results: dict[str, ColumnResult], name: str) -> None:
-    """一欄的卡片：標題為「#名次 商品名」與分數；展開看原始欄位；卡片下方為其他欄的名次。"""
+def _on_select_query(query_by_qid: dict[str, str]) -> None:
+    """選取 WANDS query：把文字填入輸入框並立即查詢（輸入框之後仍可自由修改）。"""
+    import streamlit as st
+
+    qid = st.session_state.get("wands_qid")
+    if qid is not None:
+        st.session_state["query_text"] = query_by_qid[qid]
+        st.session_state["select_submit"] = True
+
+
+def _render_column(st: Any, service: SearchService, results: dict[str, ColumnResult], name: str,
+                   qid: str | None) -> None:
+    """一欄的卡片：標題為「#名次 商品名」與分數；展開看原始欄位；卡片下方為標註徽章與其他欄的名次。"""
     result = results[name]
     if result.status == "pending":
         st.caption("尚未實作")
@@ -235,9 +314,13 @@ def _render_column(st: Any, service: SearchService, results: dict[str, ColumnRes
             st.markdown(f"**class**：{md_escape(doc['class'])}  \n**category**：{md_escape(doc['category'])}")
             st.markdown(md_escape(doc["description"]))
             st.caption(f"docid {docid}")
+        label = service.label(qid, docid)
+        footer = [badge(label)] if label is not None else []
         others = format_cross_ranks(cross_ranks(docid, results, exclude=name))
         if others:
-            st.caption(others)
+            footer.append(others)
+        if footer:
+            st.caption("　".join(footer))
 
 
 # ---------- 子命令 ----------
