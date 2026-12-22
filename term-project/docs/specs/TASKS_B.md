@@ -18,19 +18,19 @@
 | T06-02 | ✅ | 評估包裝（nDCG@10、Recall@100、MAP；aggregate 與 per-query CSV）+ judged@k | T00-04（A） | nDCG@10、Recall@100、MAP 以 ranx 在 fixture 上算出的值為參考答案（依 CONTRACTS §7），不必手算，存入 fixture 並吻合（誤差 ≤ 1e-6）；ranx 未提供的 judged@k 以極小手算案例驗證；輸出符合 CONTRACTS §2；MAP 深度依 D-24 |
 | T06-03 | ✅ | 顯著性檢定包裝（paired test + 多重比較校正選項） | T06-02 | 對 fixture 與假 run 有可預期結果；方法依 D-26 |
 | T06-04 | ✅ | 結果彙整（runs → `metrics.csv` + Markdown 表） | T06-02 | 新增 run 自動出現在表中 |
-| T07-01 | ⏳ | Per-query Δ 表（對 BM25 baseline）+ 贏/輸/平統計圖（長條 + baseline-vs-method 散點） | T06-02 | fixture 上 win/loss/tie 計數正確；ε 依 D-27 由 config 提供；圖含 n 與 ε 註記 |
-| T07-02 | ⏳ | Query 特徵抽取 + 分組分析（至少「短 vs. 長」） | T07-01、T01-03（A） | 特徵表 `output/eval/query_features.csv`（長度、含數字、baseline 難度分桶、query_class）；每組 n、平均 Δ、信賴區間；n 過小的組標示警語；fixture 測試 |
-| T07-03 | ⏳ | 案例研究產生器（top-k 贏／輸：query、擴展詞與權重、前 5 文件、標籤）→ Markdown | T07-01、T05-03 | fixture 上產出可直接貼進報告的 Markdown |
-| T07-04 | ⏳ | `figures` 子命令（以 PR 在 `src/main.py` 註冊） | T07-01、T06-04 | `uv run python src/main.py figures` 可重現全部分析圖 |
+| T07-01 | ✅ | Per-query Δ 表（對 BM25 baseline）+ 贏/輸/平統計圖（長條 + baseline-vs-method 散點） | T06-02 | fixture 上 win/loss/tie 計數正確；ε 依 D-27 由 config 提供；圖含 n 與 ε 註記 |
+| T07-02 | ✅ | Query 特徵抽取 + 分組分析（至少「短 vs. 長」） | T07-01、T01-03（A） | 特徵表 `output/eval/query_features.csv`（長度、含數字、baseline 難度分桶、query_class）；每組 n、平均 Δ、信賴區間；n 過小的組標示警語；fixture 測試 |
+| T07-03 | ✅ | 案例研究產生器（top-k 贏／輸：query、擴展詞與權重、前 5 文件、標籤）→ Markdown | T07-01、T05-03 | fixture 上產出可直接貼進報告的 Markdown |
+| T07-04 | ✅ | `figures` 子命令（以 PR 在 `src/main.py` 註冊） | T07-01、T06-04 | `uv run python src/main.py figures` 可重現全部分析圖 |
 
 ## 加分（依 [OVERVIEW](../OVERVIEW.md#加分依優先順序時間不足時從尾端開始刪) 的順序）
 
 | ID | 狀態 | 任務 | 依賴 | DoD |
 |---|---|---|---|---|
 | T06-05 | ✅ | （#1）Condensed-list 評估：移除未標註文件後重算 | T06-02 | fixture 測試 |
-| T07-05 | ⏳ | （#2）擴展詞命中率：擴展詞在相關文件 vs. 非相關 top 文件的出現率 | T07-01、T05-03 | 輸出每 query 與整體統計；fixture 測試 |
-| T07-06 | ⏳ | （#3）Oracle 上限：每 query 取 baseline 與各 QE 方法中較佳者 | T07-01 | 報告註明 oracle 使用了標註，僅為上限 |
-| T07-07 | ⏳ | （#4）規則式選擇性擴展：規則（來自 T07-02 特徵，可序列化 config）+ selective runner（自既有 run 逐 query 挑選，不重新檢索）+ 閾值掃描 | T07-02、T00-04（A）、T06-02 | 輸出標準 run 檔（fixture 測試）；與 oracle、baseline 並列 |
+| T07-05 | ✅ | （#2）擴展詞命中率：擴展詞在相關文件 vs. 非相關 top 文件的出現率 | T07-01、T05-03 | 輸出每 query 與整體統計；fixture 測試 |
+| T07-06 | ✅ | （#3）Oracle 上限：每 query 取 baseline 與各 QE 方法中較佳者 | T07-01 | 報告註明 oracle 使用了標註，僅為上限 |
+| T07-07 | ✅ | （#4）規則式選擇性擴展：規則（來自 T07-02 特徵，可序列化 config）+ selective runner（自既有 run 逐 query 挑選，不重新檢索）+ 閾值掃描 | T07-02、T00-04（A）、T06-02 | 輸出標準 run 檔（fixture 測試）；與 oracle、baseline 並列 |
 | T05-12 | ⏳ | （#10）QE 疊在 BM25F 上（⏳ D-22 待共同確認） | T04-03（A）、T02-04（A） | 一組比較結果 |
 | T05-09 | ⏳ | （#12）λ 敏感度（三種 QE 方法；不重新生成擴展檔） | T04-03（A）、T05-05、T05-06、T05-07 | 每個 λ 值一個 run；標示為「敏感度分析」 |
 | T05-10 | ⏳ | （#16）RM3 參數敏感度（小網格） | T04-03（A）、T05-06 | 標示為「敏感度分析」 |
