@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from qe_ir.analysis import classify_delta, compute_deltas
+from qe_ir.analysis import (
+    bucket_delta_analysis,
+    classify_delta,
+    compute_deltas,
+    extract_query_features,
+)
+from qe_ir.testing import load_queries
 
 
 class DeltaAndWinLossTieTest(unittest.TestCase):
@@ -33,6 +40,34 @@ class DeltaAndWinLossTieTest(unittest.TestCase):
     def test_invalid_epsilon_raises(self) -> None:
         with self.assertRaises(ValueError):
             classify_delta(0.1, -0.01)
+
+
+class QueryFeatureAndBucketTest(unittest.TestCase):
+    def test_extract_features_and_bucket_warning(self) -> None:
+        queries = load_queries()
+        base = {q["qid"]: 0.4 + 0.15 * i for i, q in enumerate(queries)}
+        with tempfile.TemporaryDirectory() as tmp:
+            out_csv = Path(tmp) / "query_features.csv"
+            feats = extract_query_features(queries, base, output_path=out_csv)
+            self.assertTrue(out_csv.is_file())
+            self.assertEqual(len(feats), len(queries))
+            self.assertTrue(all("token_len" in r and "len_bucket" in r for r in feats))
+
+        pq = {
+            "base": {"ndcg@10": base},
+            "m1": {"ndcg@10": {q["qid"]: min(1.0, base[q["qid"]] + 0.1) for q in queries}},
+        }
+        deltas, _ = compute_deltas(pq, "base", ["m1"], epsilon=0.01)
+        buckets = bucket_delta_analysis(deltas, feats, min_group_size=20, n_resamples=200)
+        self.assertGreater(len(buckets), 0)
+        # Fixture only has 4 queries so every bucket triggers small_sample_warning
+        self.assertTrue(all(r["small_sample_warning"] for r in buckets))
+        len_rows = [r for r in buckets if r["feature"] == "len_bucket"]
+        self.assertEqual(sum(r["n"] for r in len_rows), len(queries))
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 if __name__ == "__main__":

@@ -7,9 +7,11 @@ JSONLs, and TREC run files. Text tokenization uses `api.analyze()` exclusively.
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from qe_ir import api
 from qe_ir import config as cfg_mod
 from qe_ir import evaluate as eval_mod
 
@@ -129,3 +131,103 @@ def compute_deltas(
             }
         )
     return delta_rows, summary_rows
+
+
+# ---------- Query feature extraction & bucket analysis (T07-02) ----------
+
+_DIGIT_RE = re.compile(r"\d")
+
+
+def _len_bucket(token_len: int) -> str:
+    if token_len <= 2:
+        return "short(1-2)"
+    if token_len <= 4:
+        return "medium(3-4)"
+    return "long(5+)"
+
+
+def _difficulty_bucket(score: float) -> str:
+    if score < 0.5:
+        return "hard(<0.5)"
+    if score < 0.8:
+        return "medium(0.5-0.8)"
+    return "easy(>=0.8)"
+
+
+def extract_query_features(
+    queries: Sequence[Mapping[str, str]],
+    baseline_scores: Mapping[str, float],
+    *,
+    output_path: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Extract per-query features using `api.analyze()` for token length."""
+    rows: list[dict[str, Any]] = []
+    for row in sorted(queries, key=lambda r: str(r["qid"])):
+        qid = str(row["qid"])
+        query = str(row["query"])
+        tokens = api.analyze(query)
+        token_len = len(tokens)
+        base_ndcg = float(baseline_scores.get(qid, 0.0))
+        qclass = str(row.get("query_class", "") or "").strip() or "(missing)"
+        rows.append(
+            {
+                "qid": qid,
+                "query": query,
+                "token_len": token_len,
+                "len_bucket": _len_bucket(token_len),
+                "has_digit": bool(_DIGIT_RE.search(query)),
+                "baseline_ndcg10": round(base_ndcg, 6),
+                "difficulty_bucket": _difficulty_bucket(base_ndcg),
+                "query_class": qclass,
+            }
+        )
+    if output_path is not None:
+        write_csv(output_path, rows)
+    return rows
+
+
+def bucket_delta_analysis(
+    delta_rows: Sequence[Mapping[str, Any]],
+    features: Sequence[Mapping[str, Any]],
+    *,
+    feature_cols: Sequence[str] = ("len_bucket", "has_digit", "difficulty_bucket", "query_class"),
+    min_group_size: int = 20,
+    seed: int = 42,
+    n_resamples: int = 1000,
+) -> list[dict[str, Any]]:
+    """Aggregate per-query delta by feature buckets with bootstrap 95% CI."""
+    feat_by_qid = {str(r["qid"]): r for r in features}
+    by_run: dict[str, dict[str, float]] = {}
+    for row in delta_rows:
+        by_run.setdefault(str(row["run_name"]), {})[str(row["qid"])] = float(row["delta"])
+
+    out: list[dict[str, Any]] = []
+    for run_name in sorted(by_run):
+        scores_by_qid = by_run[run_name]
+        for col in feature_cols:
+            groups: dict[str, dict[str, float]] = {}
+            for qid, delta in scores_by_qid.items():
+                feat = feat_by_qid.get(qid)
+                if feat is None:
+                    continue
+                bucket = str(feat.get(col, "(missing)"))
+                groups.setdefault(bucket, {})[qid] = delta
+            for bucket in sorted(groups):
+                grp = groups[bucket]
+                mean_d, ci_low, ci_high = eval_mod.bootstrap_ci(
+                    grp, n_resamples=n_resamples, ci=0.95, seed=seed
+                )
+                n = len(grp)
+                out.append(
+                    {
+                        "run_name": run_name,
+                        "feature": col,
+                        "bucket": bucket,
+                        "n": n,
+                        "mean_delta": round(mean_d, 6),
+                        "ci_low": round(ci_low, 6),
+                        "ci_high": round(ci_high, 6),
+                        "small_sample_warning": n < min_group_size,
+                    }
+                )
+    return out
