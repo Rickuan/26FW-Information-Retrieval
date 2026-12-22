@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from collections import Counter
 import io
 import sys
 import unittest
@@ -13,7 +14,7 @@ from unittest import mock
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC))
 
-from qe_ir import web
+from qe_ir import api, web
 from qe_ir.config import ConfigError
 from qe_ir.testing import load_qrels, load_queries
 
@@ -112,6 +113,34 @@ class SearchServiceTest(unittest.TestCase):
                     self.assertEqual(value, per_q["ndcg@10"][qid])
                     self.assertGreaterEqual(value, 0.0)
         self.assertEqual(self.service.ndcg10(self.service.search("red sofa", None), None), {})
+
+    def test_explain_sums_to_displayed_score(self) -> None:
+        service = web.SearchService.from_config(stub_config(columns=list(api.MODELS)))
+        for q in load_queries() + [{"qid": None, "query": "red velvet sofa pillow"}]:
+            results = service.search(q["query"], q["qid"])
+            for col, r in results.items():
+                self.assertEqual((r.model, r.query), (col, {t: float(n) for t, n in
+                                                            Counter(api.analyze(q["query"])).items()}))
+                for docid, score in r.ranked[:service.settings.top_k]:
+                    with self.subTest(query=q["query"], col=col, docid=docid):
+                        ex = service.explain(r, docid)
+                        self.assertAlmostEqual(ex.total(), score, delta=1e-9)
+                        self.assertEqual(sum(row["貢獻"] for row in web.explain_rows(ex)), ex.total())
+
+    def test_stopword_only_query(self) -> None:
+        r = self.service.search("the of", None)["bm25"]
+        self.assertEqual((r.status, r.ranked, r.query), ("ok", (), {}))
+
+    def test_explain_rows_columns_by_model(self) -> None:
+        engine = self.service.engine
+        expected = {"vsm": ["tf", "idf", "doc_norm"], "bm25": ["tf", "len", "avglen", "idf"],
+                    "bm25f_a": ["tf", "len", "avglen", "w", "tf_tilde", "idf"],
+                    "bm25f_b": ["tf", "len", "avglen", "w", "idf"]}
+        for model, details in expected.items():
+            with self.subTest(model=model):
+                rows = web.explain_rows(engine.explain({"red": 0.5, "sofa": 0.5}, "3", model))
+                self.assertEqual(list(rows[0]), ["詞", "欄位", "w_t", "貢獻", *details])
+        self.assertEqual(web.explain_rows(engine.explain({"pillow": 1.0}, "3", "bm25")), [])
 
     def test_warm_up_runs_first_query(self) -> None:
         with mock.patch.object(self.service, "ndcg10", wraps=self.service.ndcg10) as ndcg:
@@ -246,6 +275,20 @@ class PageTest(unittest.TestCase):
         at = self.search(self.page(), "red velvet")
         self.assertFalse([m for m in at.markdown if "nDCG" in m.value])
         self.assertFalse([c for c in at.caption if "badge[" in c.value])
+
+    def test_card_shows_explain_table(self) -> None:
+        at = self.search(self.page(top_k=2), "red sofa")
+        service = web.SearchService.from_config(stub_config())
+        results = service.search("red sofa", "0")
+        for i, col in enumerate(["bm25", "bm25f_b"]):
+            cards = at.columns[i].expander
+            for card, (docid, score) in zip(cards, results[col].ranked[:2]):
+                with self.subTest(col=col, docid=docid):
+                    ex = service.explain(results[col], docid)
+                    self.assertEqual(len(card.dataframe), 1)
+                    self.assertEqual(len(card.dataframe[0].value), len(ex.items))
+                    self.assertIn(f"各項加總 {ex.total():.6f}；顯示分數 {score:.6f}", [c.value for c in card.caption])
+                    self.assertFalse(card.warning)
 
     def test_zero_results(self) -> None:
         at = self.search(self.page(), "zzzz")

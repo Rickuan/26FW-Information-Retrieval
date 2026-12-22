@@ -14,7 +14,7 @@
 | 2 | 後端（引擎／queries／qrels 載入、`[demo]` 設定與欄位清單）＋依清單的多欄版面＋`demo` 子命令啟動 | 否 | ✅ | `✨ feat(web): service and layout`（config.toml、config.py、web.py、main.test.py）、`🧪 test(web): settings, service and page smoke`（web.test.py）（待 commit） |
 | 3 | BM25／BM25F 欄＋卡片下方的跨欄名次 | 否 | ✅ | `✨ feat(web): baseline columns and cross-column ranks`（web.py、web.test.py，167 行，合併為一個）（待 commit） |
 | 4 | WANDS 下拉選單＋標註徽章＋各欄 nDCG@10（原 T03-02，已併入必做） | 否 | ✅ | `✨ feat(web): wands queries, labels and ndcg`（web.py、web.test.py，154 行）（待 commit） |
-| 5 | 展開看 `explain()` 分數拆解（T03-04） | 否 | ⏳ | `✨ feat(web): explain breakdown` |
+| 5 | 展開看 `explain()` 分數拆解（T03-04） | 否 | ✅ | `✨ feat(web): explain breakdown`（web.py、web.test.py）（待 commit） |
 | 6 | 轉接層（假 B）＋Rocchio／LLM 欄＋即時 LLM 失敗處理＋詞高亮與權重（T03-03） | 假檔 | ⏳ | `✨ feat(web): qe adapter`、`✨ feat(web): qe columns` |
 | 7 | J2：轉接層改接 B 的實作；手動檢查；README | B merge | ⏳ | `✨ feat(web): wire real qe`、`📝 doc(readme): demo` |
 | 收尾 | 歸檔 `.done.T03-demo.md` | — | ⏳ | `🚚 doc(plan): archive T03 plan` |
@@ -95,6 +95,7 @@ st.form（WANDS 下拉 ＋ 自由輸入 ＋ 送出）
 - **BM25F 用 b 變體**（2026-12-22 定案）：主表 nDCG@10 較高；改 a 只需改 `columns`。
 - **T03-05 由欄位清單涵蓋**（2026-12-22 定案）：BM25F 已是必做欄，切換功能不再有額外價值。
 - **文件修改時程**（2026-12-22 定案）：DECISIONS（D-29）、TASKS_A、OVERVIEW 在第 0 步修改，API.md 在第 1 步修改。
+- **落差（第 5 步）**：`ColumnResult` 增加 `model`、`query`（實際送進 `engine.search` 的加權 query），排序模型欄改為 `engine.search(Counter(analyze(text)))`（與 `search_text` 定義相同），第 6 步 QE 欄存 compose 後的 query，拆解即用同一組。WANDS 480 query、BM25／BM25F-b 前 10 張卡片共 9580 筆拆解，加總與分數最大差 2.8e-14。
 - **落差（第 4 步）**：下拉選單放在表單外，選取後填入輸入框並立即查詢（不必再按送出）。徽章與跨欄名次同放卡片下方一行。新增 `warm_up()`：啟動時以第一個 query 完整跑一次（ranx 編譯、計分陣列、`doc()` 載入 corpus），否則第一個查詢需 1～2 s；啟動因此約 5 s。qrels 中沒有相關文件的 query（366）另行提示。WANDS 480 query 上 BM25、BM25F-b 的 nDCG@10 與 `per_query.csv` 逐筆相同（誤差 ≤ 1e-6）。
 - **落差（第 3 步）**：兩個 commit 合併為一個（同一檔案、共 167 行，跨欄名次與欄結果結構無法分開測試）。商品原文與 query 顯示前做 Markdown 跳脫（`$`、`*` 等），計畫未列。WANDS 480 query 上 BM25、BM25F-b 欄的完整 1000 名與 run 檔逐筆相同。
 - **落差（第 2 步）**：`[demo]` 本步只加 `engine`、`columns`、`top_k`、`port`（登記 SCHEMA），QE 相關鍵到第 6 步再加。啟動命令加 `--server.address localhost`：Streamlit 預設聽所有介面並向外查詢本機的外部 IP，本機 demo 不需要。`main.test.py` 原本把 `demo` 列為「尚未實作」，因規格（T03 實作）改列為已實作。

@@ -22,7 +22,8 @@ import argparse
 import importlib.util
 import json
 import subprocess
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any
 
 from qe_ir import api
@@ -83,12 +84,15 @@ class ColumnResult:
     """一欄的結果：`ranked` 為完整名次（最多 `[output] depth` 筆），畫面只顯示前 top_k 筆。
 
     status：ok（有結果或零結果）、error（該欄失敗，`error` 為簡短訊息）、pending（尚未實作的欄）。
+    model、query：實際送進 `engine.search` 的計分模型與加權 query，`explain` 用同一組才會加總等於分數。
     """
 
     column: str
     status: str
     ranked: tuple[tuple[str, float], ...] = ()
     error: str | None = None
+    model: str | None = None
+    query: dict[str, float] = field(default_factory=dict)
 
 
 def rank_index(results: dict[str, ColumnResult]) -> dict[str, dict[str, int]]:
@@ -126,6 +130,16 @@ _MD_SPECIAL = set("\\`*_{}[]<>()#+-.!|$~")
 def md_escape(text: str) -> str:
     """商品原文放進 Markdown 前跳脫特殊字元（例如 `$` 會被當成 LaTeX、`*` 會變粗體）。"""
     return "".join("\\" + ch if ch in _MD_SPECIAL else ch for ch in text)
+
+
+EXPLAIN_DETAILS = ("tf", "len", "avglen", "w", "tf_tilde", "idf", "doc_norm")
+
+
+def explain_rows(ex: api.Explanation) -> list[dict[str, Any]]:
+    """`explain()` 的拆解 → 表格列：詞、欄位、query 權重、貢獻，以及該 model 有的細節（tf、idf、len…）。"""
+    present = [k for k in EXPLAIN_DETAILS if any(k in i.details for i in ex.items)]
+    return [{"詞": i.term, "欄位": i.field, "w_t": i.query_weight, "貢獻": i.contribution,
+             **{k: i.details.get(k) for k in present}} for i in ex.items]
 
 
 def badge(label: str) -> str:
@@ -226,9 +240,15 @@ class SearchService:
 
     def column(self, name: str, text: str, qid: str | None) -> ColumnResult:
         """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 於第 6 步接上（目前 pending）。"""
-        if name in api.MODELS:
-            return ColumnResult(name, "ok", tuple(self.engine.search_text(text, name, k=self.depth)))
+        if name in api.MODELS:  # 等同 engine.search_text：以 analyze 後的原始 tf 為權重
+            query = {t: float(n) for t, n in Counter(api.analyze(text)).items()}
+            ranked = tuple(self.engine.search(query, name, k=self.depth)) if query else ()
+            return ColumnResult(name, "ok", ranked, model=name, query=query)
         return ColumnResult(name, "pending")
+
+    def explain(self, result: ColumnResult, docid: str) -> api.Explanation:
+        """該欄某文件的分數拆解（同一個加權 query 與 model，加總 = 顯示分數）。"""
+        return self.engine.explain(result.query, docid, result.model)
 
     def search(self, text: str, qid: str | None) -> dict[str, ColumnResult]:
         """依欄位清單逐欄計算（順序即畫面順序）。"""
@@ -285,6 +305,18 @@ def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None
             _render_column(st, service, results, name, qid)
 
 
+def _render_explain(st: Any, ex: api.Explanation, score: float) -> None:
+    """展開卡片內的分數拆解表與加總檢查（T03-04）。"""
+    st.markdown(f"**分數拆解**（{COLUMN_LABELS[ex.model]}）")
+    st.dataframe(explain_rows(ex), hide_index=True)
+    total = ex.total()
+    st.caption(f"各項加總 {total:.6f}；顯示分數 {score:.6f}")
+    if abs(total - score) > 1e-6:
+        st.warning("拆解加總與分數不一致")
+    if ex.model == "bm25f_a":
+        st.caption("BM25F-a 先合併各欄位 tf 再飽和，各欄位的貢獻依其對 tf̃ 的比例分配（API.md `explain`）")
+
+
 def _on_select_query(query_by_qid: dict[str, str]) -> None:
     """選取 WANDS query：把文字填入輸入框並立即查詢（輸入框之後仍可自由修改）。"""
     import streamlit as st
@@ -314,6 +346,7 @@ def _render_column(st: Any, service: SearchService, results: dict[str, ColumnRes
             st.markdown(f"**class**：{md_escape(doc['class'])}  \n**category**：{md_escape(doc['category'])}")
             st.markdown(md_escape(doc["description"]))
             st.caption(f"docid {docid}")
+            _render_explain(st, service.explain(result, docid), score)
         label = service.label(qid, docid)
         footer = [badge(label)] if label is not None else []
         others = format_cross_ranks(cross_ranks(docid, results, exclude=name))
