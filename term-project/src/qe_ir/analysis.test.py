@@ -13,10 +13,14 @@ from qe_ir.analysis import (
     bucket_delta_analysis,
     classify_delta,
     compute_deltas,
+    compute_oracle_upper_bound,
+    expansion_term_hit_rate,
     extract_query_features,
     generate_case_studies_md,
+    select_and_merge_runs,
+    sweep_selective_thresholds,
 )
-from qe_ir.testing import load_expansions, load_qrels, load_queries
+from qe_ir.testing import load_expansions, load_qrels, load_queries, reference_engine
 
 
 class DeltaAndWinLossTieTest(unittest.TestCase):
@@ -95,6 +99,60 @@ class CaseStudyTest(unittest.TestCase):
             self.assertIn("Top-1 Losses", md)
             self.assertIn("red sofa", md)
             self.assertIn("unjudged", md)
+
+
+class BonusAnalysesTest(unittest.TestCase):
+    def test_expansion_term_hit_rate(self) -> None:
+        engine = reference_engine()
+        exps = {str(r["qid"]): r for r in load_expansions("llm")}
+        qrels = load_qrels()
+        results = {q["qid"]: engine.search_text(q["query"], "bm25", k=10) for q in load_queries()}
+        rows, summary = expansion_term_hit_rate(engine, exps, results, qrels, top_k=10)
+        self.assertEqual(len(rows), len(exps))
+        self.assertIn("mean_rel_hit_rate", summary)
+        self.assertIn("mean_nonrel_hit_rate", summary)
+        self.assertTrue(0.0 <= summary["mean_rel_hit_rate"] <= 1.0)
+
+    def test_oracle_upper_bound(self) -> None:
+        pq = {
+            "base": {"ndcg@10": {"0": 0.4, "1": 0.8}},
+            "m1": {"ndcg@10": {"0": 0.7, "1": 0.5}},
+        }
+        scores, summary = compute_oracle_upper_bound(pq, ["base", "m1"])
+        self.assertEqual(scores, {"0": 0.7, "1": 0.8})
+        self.assertAlmostEqual(summary["oracle_mean"], 0.75)
+        self.assertTrue(summary["uses_labels_upper_bound_only"])
+
+    def test_selective_run_and_threshold_sweep(self) -> None:
+        from qe_ir import runs
+
+        feats = [
+            {"qid": "0", "token_len": 2, "has_digit": False},
+            {"qid": "1", "token_len": 5, "has_digit": False},
+        ]
+        base_r = {"0": [("a", 1.0)], "1": [("b", 2.0)]}
+        qe_r = {"0": [("c", 3.0)], "1": [("d", 4.0)]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "fixture__bm25__selective__len2.trec"
+            merged, counts = select_and_merge_runs(
+                base_r,
+                qe_r,
+                feats,
+                max_token_len=2,
+                output_run_path=out,
+                run_name="fixture__bm25__selective__len2",
+            )
+            self.assertEqual(counts, {"used_qe": 1, "used_baseline": 1})
+            self.assertEqual(merged["0"], [("c", 3.0)])
+            self.assertEqual(merged["1"], [("b", 2.0)])
+            self.assertEqual(runs.validate_run(out), [])
+
+        pq = {
+            "base": {"ndcg@10": {"0": 0.4, "1": 0.8}},
+            "qe": {"ndcg@10": {"0": 0.7, "1": 0.5}},
+        }
+        sweep = sweep_selective_thresholds(pq, "base", "qe", feats, thresholds=(1, 2, 5))
+        self.assertEqual([r["mean_score"] for r in sweep], [0.6, 0.75, 0.6])
 
 
 if __name__ == "__main__":

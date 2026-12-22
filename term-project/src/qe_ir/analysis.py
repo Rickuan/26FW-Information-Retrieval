@@ -317,3 +317,164 @@ def generate_case_studies_md(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(md, encoding="utf-8")
     return md
+
+
+# ---------- Bonus analyses: hit rate (T07-05), oracle (T07-06), selective QE (T07-07) ----------
+
+def expansion_term_hit_rate(
+    engine: Any,
+    expansions: Mapping[str, Mapping[str, Any]],
+    results: Mapping[str, Sequence[tuple[str, float]]],
+    qrels: Mapping[str, Mapping[str, int]],
+    *,
+    top_k: int = 10,
+    binary_threshold: int = 1,
+) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """Measure expansion-term hit rate in relevant vs non-relevant top-k docs (T07-05)."""
+    per_query_rows: list[dict[str, Any]] = []
+    rel_rates: list[float] = []
+    nonrel_rates: list[float] = []
+
+    for qid in sorted(expansions, key=str):
+        rec = expansions[qid]
+        exp_terms = set(rec.get("expansion", {}) or {})
+        if not exp_terms:
+            continue
+        judged = qrels.get(qid, {})
+        top_docs = [d for d, _ in results.get(qid, ())[:top_k]]
+        q_rel: list[float] = []
+        q_nonrel: list[float] = []
+        for docid in top_docs:
+            if docid not in judged:
+                continue
+            doc_terms = set(engine.doc_vector(docid, "contents"))
+            rate = len(exp_terms & doc_terms) / len(exp_terms)
+            if judged[docid] >= binary_threshold:
+                q_rel.append(rate)
+            else:
+                q_nonrel.append(rate)
+        r_avg = sum(q_rel) / len(q_rel) if q_rel else None
+        nr_avg = sum(q_nonrel) / len(q_nonrel) if q_nonrel else None
+        if r_avg is not None:
+            rel_rates.append(r_avg)
+        if nr_avg is not None:
+            nonrel_rates.append(nr_avg)
+        per_query_rows.append(
+            {
+                "qid": qid,
+                "num_exp_terms": len(exp_terms),
+                "n_rel_top_k": len(q_rel),
+                "n_nonrel_top_k": len(q_nonrel),
+                "rel_hit_rate": round(r_avg, 6) if r_avg is not None else "",
+                "nonrel_hit_rate": round(nr_avg, 6) if nr_avg is not None else "",
+            }
+        )
+
+    summary = {
+        "n_queries": len(per_query_rows),
+        "mean_rel_hit_rate": round(sum(rel_rates) / len(rel_rates), 6) if rel_rates else 0.0,
+        "mean_nonrel_hit_rate": round(sum(nonrel_rates) / len(nonrel_rates), 6) if nonrel_rates else 0.0,
+    }
+    return per_query_rows, summary
+
+
+def compute_oracle_upper_bound(
+    per_query: PerQueryMap,
+    run_names: Sequence[str],
+    *,
+    metric: str = "ndcg@10",
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Compute per-query oracle upper bound picking the best run per query (T07-06).
+
+    Note: Uses qrels labels strictly as an upper-bound reference, not a runnable method.
+    """
+    if not run_names:
+        raise ValueError("run_names must not be empty")
+    qids = sorted({q for r in run_names for q in per_query.get(r, {}).get(metric, {})}, key=str)
+    oracle_scores: dict[str, float] = {}
+    win_source: dict[str, int] = {r: 0 for r in run_names}
+    for qid in qids:
+        best_run = max(run_names, key=lambda r: per_query.get(r, {}).get(metric, {}).get(qid, 0.0))
+        oracle_scores[qid] = float(per_query.get(best_run, {}).get(metric, {}).get(qid, 0.0))
+        win_source[best_run] += 1
+    mean_oracle = sum(oracle_scores.values()) / len(oracle_scores) if oracle_scores else 0.0
+    summary: dict[str, Any] = {
+        "metric": metric,
+        "n": len(qids),
+        "oracle_mean": round(mean_oracle, 6),
+        "uses_labels_upper_bound_only": True,
+        "best_source_counts": win_source,
+    }
+    return oracle_scores, summary
+
+
+def select_and_merge_runs(
+    baseline_results: Mapping[str, Sequence[tuple[str, float]]],
+    qe_results: Mapping[str, Sequence[tuple[str, float]]],
+    features: Sequence[Mapping[str, Any]],
+    *,
+    max_token_len: int = 2,
+    skip_with_digit: bool = False,
+    output_run_path: Path | str | None = None,
+    run_name: str = "wands__bm25__selective__len2",
+    depth: int = 1000,
+) -> tuple[dict[str, list[tuple[str, float]]], dict[str, int]]:
+    """Rule-based selective QE selecting from existing runs without re-retrieval (T07-07)."""
+    from qe_ir import runs as runs_mod
+
+    feat_by_qid = {str(r["qid"]): r for r in features}
+    all_qids = sorted(set(baseline_results) | set(qe_results), key=str)
+    merged: dict[str, list[tuple[str, float]]] = {}
+    counts = {"used_qe": 0, "used_baseline": 0}
+    for qid in all_qids:
+        feat = feat_by_qid.get(qid, {})
+        token_len = int(feat.get("token_len", 0))
+        has_digit = bool(feat.get("has_digit", False))
+        use_qe = token_len <= max_token_len and (not skip_with_digit or not has_digit)
+        chosen = qe_results.get(qid, ()) if use_qe else baseline_results.get(qid, ())
+        merged[qid] = list(chosen)
+        counts["used_qe" if use_qe else "used_baseline"] += 1
+    if output_run_path is not None:
+        runs_mod.write_run(output_run_path, merged, run_name, depth=depth)
+    return merged, counts
+
+
+def sweep_selective_thresholds(
+    per_query: PerQueryMap,
+    baseline_run: str,
+    qe_run: str,
+    features: Sequence[Mapping[str, Any]],
+    thresholds: Sequence[int] = (1, 2, 3, 4, 5),
+    *,
+    metric: str = "ndcg@10",
+    skip_with_digit: bool = False,
+) -> list[dict[str, Any]]:
+    """Sweep `max_token_len` thresholds for selective QE on per-query scores (T07-07)."""
+    base_s = per_query[baseline_run].get(metric, {})
+    qe_s = per_query[qe_run].get(metric, {})
+    feat_by_qid = {str(r["qid"]): r for r in features}
+    qids = sorted(set(base_s) | set(qe_s), key=str)
+    out: list[dict[str, Any]] = []
+    for thr in thresholds:
+        vals: list[float] = []
+        used_qe = 0
+        for qid in qids:
+            feat = feat_by_qid.get(qid, {})
+            tlen = int(feat.get("token_len", 0))
+            has_d = bool(feat.get("has_digit", False))
+            use_qe = tlen <= thr and (not skip_with_digit or not has_d)
+            if use_qe:
+                used_qe += 1
+                vals.append(float(qe_s.get(qid, 0.0)))
+            else:
+                vals.append(float(base_s.get(qid, 0.0)))
+        out.append(
+            {
+                "max_token_len": thr,
+                "skip_with_digit": skip_with_digit,
+                "used_qe": used_qe,
+                "used_baseline": len(qids) - used_qe,
+                "mean_score": round(sum(vals) / len(vals), 6) if vals else 0.0,
+            }
+        )
+    return out
