@@ -21,7 +21,7 @@
 | T02-05 | `search_text()` + `explain()` | T02-03、T02-04 | 對四種 model，fixture 上 `search` 分數與 stub 一致（誤差 ≤ 1e-6），且 `explain` 各項加總 = `search` 分數（fixture 測試）；真引擎通過 T00-03 全部契約測試 |
 | T02-06 | Pyserini 驗證：pretokenized 索引建構 + 比對 | T02-01、T02-03 | fixture 上可建索引並查詢（k1、b 同 CONTRACTS §6）；產出 `output/eval/verify/pyserini_compare.csv`（CONTRACTS §9-2 的指標）；WANDS 結果與差異來源寫入 DECISIONS，明示是否達 D-15 門檻 |
 | T02-07 | **Baseline 健全性檢查**（對照 T02-06 與 ranx） | T02-03、T02-06 | 腳本在 fixture 上可跑通；WANDS 結論寫入 DECISIONS；異常即停 |
-| T03-01 | Web demo 核心：輸入 query，BM25／Rocchio／LLM 三欄並排；即時 LLM | T02-05、T05-05（B）、T05-08（B） | 以 fixture 索引 + 假 expansion jsonl + stub `expand()` + Mock LLM client 本機啟動，測試客戶端 smoke test 通過；480 個 WANDS query 的 LLM 欄讀正式快取；非 WANDS query 觸發即時呼叫並只寫入 demo 快取，正式快取未被寫入（CONTRACTS §9-7）；框架依 D-29；`uv run python src/main.py demo` 啟動；模板（若需要）放 `src/templates/` |
+| T03-01 | Web demo 核心：輸入 query，依 config 欄位清單並排（預設 BM25／BM25F／Rocchio／LLM）；跨欄名次；WANDS query 下拉選單 + 標註徽章 + 各欄 nDCG@10（原 T03-02）；即時 LLM | T02-05、T05-05（B）、T05-08（B）、T06-02（B） | 依 config 欄位清單並排顯示（預設 BM25／BM25F／Rocchio／LLM），每張卡片顯示它在其他欄的名次；WANDS query 下拉選單、標註徽章（顏色區分 Exact／Partial／Irrelevant／未標註）與各欄 nDCG@10（以 B 的評估工具計算），fixture query 上標註與 nDCG@10 正確；以 fixture 索引 + 假 expansion jsonl + stub `expand()` + Mock LLM client 本機啟動，`streamlit.testing`（`AppTest`）smoke test 通過；480 個 WANDS query 的 LLM 欄讀正式快取；非 WANDS query 觸發即時呼叫並只寫入 demo 快取，正式快取未被寫入（CONTRACTS §9-7）；即時 LLM 失敗或逾時只影響 LLM 欄並顯示錯誤，不寫入任何快取；框架依 D-29（Streamlit）；`uv run python src/main.py demo` 啟動 |
 | T04-01 | 排序模型比較主表（VSM、BM25、BM25F-a、BM25F-b）+ 顯著性 | T02-04、T06-02（B）、T06-03（B） | 表可由指令重生；B 的工具完成前以 ranx 替代；`verify.py` 交給 ranx 前依 `api.sort_key` 排序（D-36），並重算 D-15、D-34 寫入 DECISIONS |
 | T04-02 | 實驗登錄表自動產生（run → config → git hash → `analyzer_ver` → 指標） | T00-04、T06-04（B） | `docs/reports/experiments.md` 可由 fixture run 與假 `metrics.csv` 重生 |
 
@@ -34,9 +34,9 @@
 | T04-05 | （#7）欄位消融：固定權重下逐一移除欄位 | T04-03、T04-01 | 每個消融一個 run |
 | T04-06 | （#8）5-fold CV：欄位權重在訓練 fold 選，在保留 fold 評估 | T04-03、T06-02（B） | 每個 query 的分數來自沒看過它的 fold；fold 切分依 D-16；另表呈現 |
 | T04-07 | （#9）Stemming 消融：不同 `analyzer_ver` 各建索引 | T04-03、T02-01 | 兩組 run 的 meta 記錄不同 `analyzer_ver` |
-| T03-02 | （#11）Demo：WANDS query 下拉選單 + Exact/Partial 標註 + 各欄 nDCG@10 | T03-01、T06-02（B） | fixture query 上顯示正確標註與 nDCG@10 |
+| ~~T03-02~~ | （#11）**已併入必做 T03-01**（2026-12-22）：WANDS query 下拉選單 + 標註 + 各欄 nDCG@10 | — | 見 T03-01 |
 | T03-03 | （#13）Demo：原 query 詞與擴展詞不同顏色高亮，並列出權重 | T03-01 | 高亮詞來自 `analyze()`；fixture 測試 |
 | T03-04 | （#14）Demo：點商品顯示 `explain()` 分數拆解 | T03-01、T02-05 | 拆解加總 = 顯示分數 |
 | T04-08 | （#15）BM25 k1/b 敏感度 | T04-03、T02-03 | 標示為「敏感度分析」 |
-| T03-05 | （#18）Demo：BM25F 欄或切換 | T03-01、T02-04 | fixture 上可切換 |
-| T03-06 | （#19）Demo：查詢延遲顯示 | T03-01 | 各欄顯示延遲 |
+| T03-05 | （#18）Demo：BM25F 欄或切換——**由欄位清單涵蓋**（2026-12-22）：T03-01 的 `[demo] columns` 預設已含 BM25F 欄，不另外做切換功能 | T03-01、T02-04 | 隨 T03-01 完成 |
+| T03-06 | （#19）Demo：查詢延遲顯示（**暫緩**，2026-12-22） | T03-01 | 各欄顯示延遲 |

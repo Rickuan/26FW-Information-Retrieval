@@ -7,8 +7,8 @@
 
 | # | 項目 | 依賴 B | 狀態 | Commit 規劃 / hash |
 |---|---|---|---|---|
-| 0 | D-29 記入 DECISIONS；TASKS_A：T03-01 DoD 改寫、T03-02 併入 T03-01、T03-05 註明「由欄位清單涵蓋」、T03-06 標「暫緩」；OVERVIEW 加分表刪 #11 | — | ⏳ | `📝 doc(decisions): record D-29 streamlit` |
-| 0 | `web` 分組加入 streamlit，`[tool.uv] default-groups` 加 `web`；uv.lock | — | ⏳ | `🔧 chore(deps): add streamlit to web group` |
+| 0 | D-29 記入 DECISIONS；TASKS_A：T03-01 DoD 改寫、T03-02 併入 T03-01、T03-05 註明「由欄位清單涵蓋」、T03-06 標「暫緩」；OVERVIEW 加分表 #11 標為已併入 | — | ✅ | `📝 doc(decisions): record D-29 streamlit`（待 commit） |
+| 0 | `web` 分組加入 streamlit，`[tool.uv] default-groups` 加 `web`；uv.lock | — | ✅ | `🔧 chore(deps): add streamlit to web group`（待 commit） |
 | 1 | API.md 新增 `engine.doc(docid)`（先於程式） | — | ⏳ | `📝 doc(api): add doc(docid)` |
 | 1 | `doc()`：契約測試（`EngineContract`）＋ stub ＋正式引擎 | — | ⏳ | `✨ feat(api): implement doc(docid)` |
 | 2 | 後端（引擎／queries／qrels 載入、`[demo]` 設定與欄位清單）＋依清單的多欄版面＋`demo` 子命令啟動 | 否 | ⏳ | `✨ feat(web): service and layout` |
@@ -95,6 +95,7 @@ st.form（WANDS 下拉 ＋ 自由輸入 ＋ 送出）
 - **BM25F 用 b 變體**（2026-12-22 定案）：主表 nDCG@10 較高；改 a 只需改 `columns`。
 - **T03-05 由欄位清單涵蓋**（2026-12-22 定案）：BM25F 已是必做欄，切換功能不再有額外價值。
 - **文件修改時程**（2026-12-22 定案）：DECISIONS（D-29）、TASKS_A、OVERVIEW 在第 0 步修改，API.md 在第 1 步修改。
+- **落差（第 0 步）**：OVERVIEW 加分表 #11 不刪除，改以刪除線標「已併入必做 T03-01」，避免後續編號（TASKS_A／TASKS_B 以 #編號引用）全部位移。
 - **轉接層**放 `web.py`，不改 CONTRACTS §1 檔案表；過長再提案拆出。
 
 ## 附錄：已知的接點缺漏（依 B 分支 `38526d2`）

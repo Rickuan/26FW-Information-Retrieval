@@ -51,7 +51,7 @@
 | BM25 驗證 | Pyserini pretokenized 模式（需 Java；只用於驗證） |
 | 評估 | 成員 B 的評估工具；ranx 或 pytrec_eval 作健全性檢查 |
 | LLM | 依 D-17 |
-| Web demo | 依 D-29 |
+| Web demo | Streamlit（D-29） |
 | 設定 | `config.toml` + 不進版控的 `config.local.toml`（比照 HW3） |
 | 套件管理與測試 | uv（`term-project/` 有自己的 `pyproject.toml`、`uv.lock`）；unittest，見 [CONTRACTS §1.2](specs/CONTRACTS.md#12-測試規則) |
 
@@ -72,7 +72,7 @@
 
 ### 必做
 
-proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；Rocchio、RM3、LLM-QE；nDCG@10、Recall@100、MAP、judged@10 與顯著性檢定；逐 query 贏/輸/平、分組（短 vs. 長等）、案例研究；Web demo（輸入 query，BM25／Rocchio／LLM 三欄並排，含即時 LLM）；報告、簡報、重現流程。即三個 TASKS 檔中「必做」段的全部 task。
+proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；Rocchio、RM3、LLM-QE；nDCG@10、Recall@100、MAP、judged@10 與顯著性檢定；逐 query 贏/輸/平、分組（短 vs. 長等）、案例研究；Web demo（輸入 query，依 config 欄位清單並排，預設 BM25／BM25F／Rocchio／LLM，含跨欄名次、WANDS query 下拉選單、標註與各欄 nDCG@10、即時 LLM）；報告、簡報、重現流程。即三個 TASKS 檔中「必做」段的全部 task。
 
 ### 加分（依優先順序；時間不足時從尾端開始刪）
 
@@ -91,15 +91,15 @@ proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；R
 | 9 | T04-07 | Stemming 消融 | A |
 | 10 | T05-12 | QE 疊在 BM25F 上（⏳ 待共同確認，D-22） | B |
 | | **第三層：demo 加分功能與參數敏感度** | | |
-| 11 | T03-02 | Demo：WANDS query 下拉選單 + 標註 + 各欄 nDCG@10 | A |
+| 11 | ~~T03-02~~ | 已併入必做 T03-01（2026-12-22） | A |
 | 12 | T05-09 | λ 敏感度 | B |
 | 13 | T03-03 | Demo：原 query 詞與擴展詞高亮並列出權重 | A |
 | 14 | T03-04 | Demo：`explain()` 分數拆解 | A |
 | 15 | T04-08 | BM25 k1/b 敏感度 | A |
 | 16 | T05-10 | RM3 參數敏感度 | B |
 | 17 | T05-11 | Rocchio 參數敏感度 | B |
-| 18 | T03-05 | Demo：BM25F 欄或切換 | A |
-| 19 | T03-06 | Demo：查詢延遲顯示 | A |
+| 18 | T03-05 | Demo：BM25F 欄或切換（由 T03-01 欄位清單涵蓋） | A |
+| 19 | T03-06 | Demo：查詢延遲顯示（暫緩） | A |
 | | **第四層：其餘** | | |
 | 20 | T05-13 | Prompt 變體 + 擴展組成消融 | B |
 | 21 | T05-14 | LLM-QE + RM3 疊加 | B |
