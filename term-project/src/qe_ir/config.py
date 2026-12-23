@@ -66,6 +66,12 @@ SCHEMA: dict[tuple[str, str], tuple[type, ...]] = {
     ("paths", "output_dir"): (str,),
     ("paths", "runs_dir"): (str,),
     ("paths", "experiments_report"): (str,),
+    ("paths", "k1_sweep_report"): (str,),
+    ("rank_report", "model_runs"): (list,),
+    ("rank_report", "k1_sweep_model"): (str,),
+    ("rank_report", "k1_sweep_reference"): (str,),
+    ("rank_report", "k1_sweep"): (list,),
+    ("rank_report", "sensitivity_dir"): (str,),
     ("output", "depth"): (int,),
     ("output", "seed"): (int,),
 }

@@ -23,6 +23,18 @@ from qe_ir.testing import test_config
 BASE = "fixture__bm25__none__base"
 
 
+def _with(cfg, **sections):
+    """回傳覆寫了部分區段鍵值的 Config 複本（不修改 cfg）。"""
+    import copy
+
+    from qe_ir.config import Config
+
+    data = copy.deepcopy(cfg.data)
+    for sec, kv in sections.items():
+        data.setdefault(sec, {}).update(kv)
+    return Config(data, cfg.root)
+
+
 class ModelTableTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -179,6 +191,99 @@ class AblationTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "rank_ablation.md").is_file())
 
 
+class K1SweepTest(unittest.TestCase):
+    """T04-08：bm25f_a 的 k1 一維掃描（fixture；網格執行器寫到暫存目錄）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = test_config()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls._tmp.name)
+        args = argparse.Namespace(action="k1-sweep", fixture=True, force=False, out_dir=cls.out)
+        with mock.patch("qe_ir.config.load_config", return_value=cls.cfg), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cls.rc = rx.run(args)
+        with (cls.out / "k1_sweep.csv").open(encoding="utf-8") as fh:
+            cls.rows = list(csv.DictReader(fh))
+        cls.md = (cls.out / "k1_sweep.md").read_text(encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_settings_and_experiments(self) -> None:
+        model, ref, k1s = rx.k1_sweep_settings(self.cfg)
+        self.assertEqual((model, ref), ("bm25f_a", "bm25f_b"))
+        self.assertEqual(k1s, sorted(k1s))
+        self.assertIn(float(self.cfg.get("rank", "k1")), k1s)  # 主表值作錨點
+        exps = rx.k1_sweep_experiments(self.cfg, "wands")
+        self.assertEqual(exps[0], {"run_name": f"wands__bm25f_a__none__w32211-k{k1s[0]:g}", "model": "bm25f_a",
+                                   "qe": "none", "k1": k1s[0]})
+        for e in exps:
+            runs_mod.check_run_name(e["run_name"])
+
+    def test_sweep_runs_are_never_scanned(self) -> None:
+        """掃描 run 不在 [[experiments]]、不在主表清單，sensitivity_dir 也不在 runs_dir 底下（B 的 eval 只掃 runs_dir）。"""
+        names = {e["run_name"] for e in rx.k1_sweep_experiments(self.cfg, "wands")}
+        self.assertFalse(names & {e["run_name"] for e in self.cfg.data["experiments"]})
+        self.assertFalse(names & set(rx.model_runs(self.cfg)))
+        sens, runs_dir = self.cfg.path("rank_report", "sensitivity_dir"), self.cfg.path("paths", "runs_dir")
+        self.assertFalse(sens.resolve().is_relative_to(runs_dir.resolve()))
+
+    def test_invalid_settings(self) -> None:
+        for kv in ({"k1_sweep_model": "vsm"}, {"k1_sweep_reference": "bm25f_a"}, {"k1_sweep": []},
+                   {"k1_sweep": [1.0, 1.0]}, {"k1_sweep": [0.0, 1.2]}):
+            with self.subTest(kv=kv), self.assertRaises(ValueError):
+                rx.k1_sweep_settings(_with(self.cfg, rank_report=kv))
+
+    def test_fixture_command_outputs(self) -> None:
+        self.assertEqual(self.rc, 0)
+        k1s = rx.k1_sweep_settings(self.cfg)[2]
+        self.assertEqual([float(r["k1"]) for r in self.rows], k1s)
+        self.assertEqual(len(list((self.out / "runs").glob("*.trec"))), len(k1s))
+        self.assertEqual(list(self.rows[0])[:2], ["k1", "run_name"])
+        self.assertIn("敏感度分析，不改變主表", self.md)
+        self.assertIn("最佳 k1 是用全部", self.md)
+        self.assertIn("p 值為單一比較、未做多重比較校正", self.md)
+        self.assertIn("與主表 `fixture__bm25f_a__none__w32211` 指標一致", self.md)  # 錨點
+
+    def test_anchor_run_equals_main_engine(self) -> None:
+        """k1 = 主表值的掃描 run 與 fixture_runs 的 bm25f_a 結果相同（網格只改 k1）。"""
+        results, _, _ = rx.fixture_runs(self.cfg)
+        k1 = float(self.cfg.get("rank", "k1"))
+        name = f"fixture__bm25f_a__none__w32211-k{k1:g}"
+        got = runs_mod.read_run(runs_mod.run_path(self.out / "runs", name), depth=1000)
+        want = results["fixture__bm25f_a__none__w32211"]
+        self.assertEqual({q: [d for d, _ in r] for q, r in got.items()},
+                         {q: [d for d, _ in r] for q, r in want.items() if r})
+
+    def test_metrics_and_best_k1_use_b_tools(self) -> None:
+        settings = ev.eval_settings(self.cfg)
+        means = {1.0: {"ndcg@10": 0.5, "recall@100": 0.2, "map@1000": 0.3},
+                 2.0: {"ndcg@10": 0.7, "recall@100": 0.2, "map@1000": 0.1}}
+        pq = {k: {m: {"q1": v, "q2": v} for m, v in d.items()} for k, d in means.items()}
+        ref = {"ndcg@10": 0.6, "recall@100": 0.1, "map@1000": 0.2}
+        ref_pq = {m: {"q1": v, "q2": v} for m, v in ref.items()}
+        tests = rx.best_k1_tests(means, pq, ref, ref_pq, settings, seed=42)
+        self.assertEqual([(t["metric"], t["k1"]) for t in tests],
+                         [("ndcg@10", 2.0), ("recall@100", 1.0), ("map@1000", 1.0)])  # 同分取較小 k1
+        self.assertAlmostEqual(tests[0]["delta"], 0.1)
+
+    def test_fixture_requires_out_dir(self) -> None:
+        args = argparse.Namespace(action="k1-sweep", fixture=True, force=False, out_dir=None)
+        with mock.patch("qe_ir.config.load_config", return_value=self.cfg), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rx.run(args), 2)
+
+    def test_rerun_skips_existing_runs(self) -> None:
+        mtimes = {p.name: p.stat().st_mtime_ns for p in (self.out / "runs").glob("*.trec")}
+        args = argparse.Namespace(action="k1-sweep", fixture=True, force=False, out_dir=self.out)
+        with mock.patch("qe_ir.config.load_config", return_value=self.cfg), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rx.run(args), 0)
+        self.assertEqual(mtimes, {p.name: p.stat().st_mtime_ns for p in (self.out / "runs").glob("*.trec")})
+
+
 class EfficiencyTest(unittest.TestCase):
     """T04-04：fixture 上可跑；efficiency.csv 符合 CONTRACTS §2（item,value,unit）。"""
 
@@ -236,12 +341,22 @@ class EfficiencyTest(unittest.TestCase):
 
 
 class InputTest(unittest.TestCase):
-    def test_experiment_runs(self) -> None:
-        cfg = mock.Mock(data={"experiments": [
-            {"run_name": "wands__bm25__none__base", "model": "bm25", "qe": "none"},
-            {"run_name": "wands__bm25__rocchio__lam05", "model": "bm25", "qe": "rocchio"},
-            {"run_name": "wands__vsm__none__base", "model": "vsm", "qe": "none"}]})
-        self.assertEqual(rx.experiment_runs(cfg), ["wands__bm25__none__base", "wands__vsm__none__base"])
+    def test_model_runs_ignores_experiment_grid(self) -> None:
+        """主表 run 來自 `[rank_report] model_runs`：config 的 [[experiments]] 有消融項目時仍只有四個。"""
+        cfg = test_config()
+        self.assertTrue(any(e["run_name"].endswith("w02211") for e in cfg.data["experiments"]))  # 有消融項目
+        names = rx.model_runs(cfg)
+        self.assertEqual(names, ["wands__bm25__none__base", "wands__vsm__none__base",
+                                 "wands__bm25f_a__none__w32211", "wands__bm25f_b__none__w32211"])
+
+    def test_model_runs_invalid(self) -> None:
+        good = ["wands__bm25__none__base", "wands__vsm__none__base",
+                "wands__bm25f_a__none__w32211", "wands__bm25f_b__none__w32211"]
+        bad = [good[:3], good + ["wands__bm25f_a__none__w02211"], [*good[:3], "wands__bm25f_a__none__w02211"],
+               [good[0].replace("none", "rocchio"), *good[1:]], ["bad name", *good[1:]]]
+        for names in bad:
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                rx.model_runs(_with(test_config(), rank_report={"model_runs": names}))
 
     def test_load_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -296,6 +411,34 @@ class CommandTest(unittest.TestCase):
             self.assertIn(f"`{name}`", md)
             self.assertIn(f"{metrics[name]['ndcg@10']:.4f}", md)
         self.assertNotIn("metrics.csv 無此 run", md)
+
+    def test_models_default_runs_ignore_ablation(self) -> None:
+        """不帶 --runs：runs_dir 與 [[experiments]] 都有消融 run 時，主表仍只有 4 個 run，Holm 每個 family 3 個比較。"""
+        cfg0 = test_config()
+        results, _, _ = rx.fixture_runs(cfg0)
+        abl, _, exps, _ = rx.fixture_ablation(cfg0)
+        by_model = {n.split("__")[1]: res for n, res in results.items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp) / "runs"
+            for name in rx.model_runs(cfg0):  # wands 名稱、fixture 內容
+                runs_mod.write_run(runs_mod.run_path(runs_dir, name), by_model[name.split("__")[1]], name, 1000)
+            for e in rx.ablation_experiments(cfg0):  # 消融 run 也在 runs_dir
+                fx_name = e["run_name"].replace("wands__", "fixture__", 1)
+                runs_mod.write_run(runs_mod.run_path(runs_dir, e["run_name"]), abl[e["model"]][fx_name],
+                                   e["run_name"], 1000)
+            cfg = _with(cfg0, paths={"runs_dir": str(runs_dir)}, data={"processed_dir": "fixtures/processed"})
+            args = argparse.Namespace(action="models", fixture=False, runs=None, baseline=None, out_dir=Path(tmp))
+            real_test = ev.significance_test
+            with mock.patch("qe_ir.config.load_config", return_value=cfg), \
+                    mock.patch.object(rx.ev, "significance_test", side_effect=real_test) as spy, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            with (Path(tmp) / "rank_models.csv").open(encoding="utf-8") as fh:
+                names = {r["run_name"] for r in csv.DictReader(fh)}
+        self.assertEqual(names, set(rx.model_runs(cfg0)))
+        self.assertEqual(spy.call_count, 3)  # nDCG@10、Recall@100、MAP 各一個 family
+        for call in spy.call_args_list:
+            self.assertEqual(len(call.args[1]), 3)  # 每個 family m = 3
 
     def test_registry_fixture_requires_out(self) -> None:
         args = argparse.Namespace(action="registry", fixture=True, runs_dir=None, metrics=None, out=None)

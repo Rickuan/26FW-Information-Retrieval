@@ -306,6 +306,15 @@ class GridTest(unittest.TestCase):
         self.assertEqual((second["ran"], len(second["skipped"])), ([], 3))
         self.assertEqual(mtimes, {p.name: p.stat().st_mtime_ns for p in self.out.glob("*.trec")})  # 沒有重寫
 
+    def test_explicit_experiments_ignore_config_grid(self) -> None:
+        """`experiments` 參數取代 config 的 `[[experiments]]`（T04-08 敏感度掃描用）。"""
+        exps = [{"run_name": "fixture__bm25f_a__none__w32211-k2", "model": "bm25f_a", "qe": "none", "k1": 2.0}]
+        done = runs.run_grid(self._cfg(self.EXPS), out_dir=self.out, queries_path=self.queries, corpus=self.corpus,
+                             log=lambda *_: None, experiments=exps)
+        self.assertEqual(done, {"ran": ["fixture__bm25f_a__none__w32211-k2"], "skipped": [], "deferred": []})
+        self.assertEqual([p.name for p in self.out.glob("*.trec")], ["fixture__bm25f_a__none__w32211-k2.trec"])
+        self.assertEqual(runs.read_meta(self.out / "fixture__bm25f_a__none__w32211-k2.trec")["extra"]["k1"], 2.0)
+
     def test_param_change_reruns_only_that_run(self) -> None:
         self._grid()
         exps = json.loads(json.dumps(self.EXPS))
