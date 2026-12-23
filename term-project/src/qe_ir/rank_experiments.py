@@ -1057,6 +1057,13 @@ def _run_models(cfg: Any, args) -> int:
     return 0
 
 
+def write_results(cfg: Any, out_dir: Path | None = None) -> int:
+    """T08-03 總表的程式入口（供 `reproduce` 以指定的 cfg 呼叫）；回傳值同 `rank-report results`。"""
+    import argparse
+
+    return _run_results(cfg, argparse.Namespace(fixture=False, out_dir=out_dir))
+
+
 def _run_results(cfg: Any, args) -> int:
     """T08-03：結果總表（D-41）。"""
     if args.fixture and args.out_dir is None:

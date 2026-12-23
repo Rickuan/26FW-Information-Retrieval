@@ -11,11 +11,11 @@
 | T08-03 | config：`[rank_report] qe_runs`、`[paths] results_report`（同步 SCHEMA） | ✅ 未 commit | `🔧 chore(config): results table runs` |
 | T08-03 | `rank-report results`：兩組 family 檢定、CSV＋Markdown（fixture 測試） | ✅ 未 commit | `♻️ refactor(rank-report): family-aware model_table`、`✨ feat(rank-report): results table` |
 | T08-03 | WANDS 產表 → `docs/reports/results.md` | ✅ 未 commit | `📝 doc(reports): results table` |
-| T08-02 | D-05 定案：CONTRACTS §1.1、DECISIONS D-05、`term-project/AGENTS.md` 補充規則加例外說明（根目錄 AGENTS.md 不改） | ⏳ | `📝 doc(contracts): D-05 track formal LLM cache`、`📝 doc(agents): output exception for LLM cache` |
-| T08-02 | `term-project/.gitignore` 例外（以 `git check-ignore -v` 驗證，根目錄 `.gitignore` 只在必要時改）；加入 `output/cache/llm/`（§2.2） | ⏳ | `🔧 chore(gitignore): track formal LLM cache`、`🔧 chore(data): add formal LLM cache` |
-| T08-02 | 前置檢查（原始檔、LLM 快取、demo 快取防呆）（fixture 測試） | ⏳ | `✨ feat(reproduce): preflight checks` |
-| T08-02 | 七步流程、跳過與 `--force`、參數對應與 CLI 等價（fixture 端對端測試） | ⏳ | `✨ feat(reproduce): pipeline`、`🧪 test(reproduce): zero-API guard and CLI parity` |
-| T08-02 | README「重現」章節與「新 clone」章節；乾淨目錄驗證記入 PR；DECISIONS D-42 | ⏳ | `📝 doc(readme): reproduce`、`📝 doc(decisions): D-42 reproduce` |
+| T08-02 | D-05 定案：CONTRACTS §1.1、DECISIONS D-05、`term-project/AGENTS.md` 補充規則加例外說明（根目錄 AGENTS.md 不改） | 暫不實作，待 D-05 定案 | `📝 doc(contracts): D-05 track formal LLM cache`、`📝 doc(agents): output exception for LLM cache` |
+| T08-02 | `term-project/.gitignore` 例外（以 `git check-ignore -v` 驗證，根目錄 `.gitignore` 只在必要時改）；加入 `output/cache/llm/`（§2.2） | 暫不實作，待 D-05 定案 | `🔧 chore(gitignore): track formal LLM cache`、`🔧 chore(data): add formal LLM cache` |
+| T08-02 | 前置檢查（原始檔、LLM 快取、demo 快取防呆）（fixture 測試） | ✅ 未 commit | `✨ feat(reproduce): preflight checks` |
+| T08-02 | 七步流程、跳過與 `--force`、參數對應與 CLI 等價（fixture 端對端測試） | ✅ 未 commit | `✨ feat(reproduce): pipeline`、`🧪 test(reproduce): zero-API guard and CLI parity` |
+| T08-02 | README「重現」章節（「新 clone」章節待 D-05）；乾淨目錄驗證記入 PR；DECISIONS D-42 | ✅ 未 commit | `📝 doc(readme): reproduce`、`📝 doc(decisions): D-42 reproduce` |
 | 收尾 | 歸檔 `.done.T08-results.md` | ⏳ | `🚚 doc(plan)` |
 
 ## 0. 現況（2026-12-23 實測，暖機後、同一台機器）
@@ -62,7 +62,7 @@
 |---|---|---|---|
 | 0 前置檢查 | — | — | 缺 `dataset/raw/*.csv` 或 `git hash-object` 與 README 不符 → 依 README §2 下載；`[qe] llm_cache_dir` 不存在、為空，或路徑含 `llm_demo` → 見 §2.2 |
 | 1 data build＋validate | `data.build`、`data.validate` | 不跳過（4.5 s；輸出逐位元組相同，下游的 sha 檢查仍然有效） | validate 有 FAIL → 列出 FAIL 項目 |
-| 1b LLM 快取完整性 | B 的 `cache_key`／`render_prompt` 逐 query 計算 key | — | 「`output/cache/llm` 缺 N/480 筆」→ 見 §2.2；**在建索引之前**就停止 |
+| 0（續）LLM 快取完整性 | B 的 `cache_key`／`render_prompt` 逐 query 計算 key（併入步驟 0） | — | 「缺少 LLM 正式快取：`<llm_cache_dir>` 缺 N/480 筆」→ 見 §2.2；**在建索引之前**就停止 |
 | 2 index build | `index.build_from_corpus` → `save` | 索引目錄存在，且索引 meta 記錄的 corpus sha256 與目前的 corpus 相同 | sha 不同 → 自動重建，並印出原因 |
 | 3 排序模型 run | `runs.run_grid(only=model_runs)` | 沿用 `grid_status`（T04-03） | — |
 | 4 擴展檔 | B 的 `RocchioExpander`／`RM3Expander.expand_batch`；`build_llm_expansions_from_cache` | 不跳過（共約 5 s） | — |
@@ -78,14 +78,15 @@
 - 所有快取與擴展檔路徑都經過 B 的 `ensure_not_demo_cache()` 檢查；不需要 API key。
 - 測試：把 `OpenAICompatClient` 換成「一被建立就失敗」的版本、清除 API key 環境變數，端對端流程仍然要通過；另外在 `llm_demo/` 放一個哨兵檔，確認它沒有被讀取，也沒有新增檔案。
 
-### 2.2 LLM 快取與 D-05（定案：只把 `output/cache/llm/` 放進 repo）
+### 2.2 LLM 快取與 D-05（D-05 尚未定案：本節的版控項目暫不實作）
 
-- **位置**：沿用 `[qe] llm_cache_dir`（已存在），不新增設定鍵。新 clone 的 repo 即含快取，不需要另外取得。
-- **`.gitignore`**：`term-project/.gitignore` 把 `output/` 改成 `output/*` → `!output/cache/` → `output/cache/*` → `!output/cache/llm/`，並保留 `output/cache/llm_demo/`。根目錄 `.gitignore` 也有 `output/` 與 `**/output/`；以 `git check-ignore -v` 驗證：`output/cache/llm/*.json` 不被忽略，`output/cache/llm_demo/`、`output/expansions/`、`output/runs/` 等仍被忽略。只有在 `git check-ignore -v` 證實根目錄的規則擋住 term-project 的例外時，才修改根目錄 `.gitignore`，且只加最少的例外行；驗證輸出記入 PR。
-- **加入快取前的檢查**：480 個檔都在（步驟 1b 的完整性檢查通過）；檔案內容不含 API key（搜尋 key 的環境變數值與 `api_key` 欄位）。這個 commit 只有資料檔，屬於 AGENTS Part I §4 的大型資料檔豁免（行數與檔案數）。
-- **文件同步**：CONTRACTS §1.1 狀態改為 ✅ 並寫明採方案 (a) 的縮小版（只放快取）；DECISIONS D-05 改為 ✅，並在決策紀錄追加理由；README「新 clone 的 repo：取得擴展檔」章節改為以 `--postprocess-only` 從 repo 內的快取產生；`term-project/AGENTS.md` 的補充規則加上例外說明（`output/cache/llm/` 為正式 LLM 快取，重產需要付費 API 呼叫，因此進版控；其餘 `output/` 仍依根目錄 AGENTS §7.2 不進版控）。根目錄 AGENTS.md 不修改。
-- **擴展檔不放進 repo**：幾秒內就能重產，而且每次重產 `meta.ts` 都會變，放進版控會讓工作目錄一直出現變更。
-- **缺少快取時的訊息**：「`output/cache/llm` 缺 N/480 筆，checkout 不完整；請以 `git status`／`git checkout -- output/cache/llm` 還原。reproduce 不會呼叫 API，也不會改讀 demo 快取。」
+- **位置**：沿用 `[qe] llm_cache_dir`（已存在），不新增設定鍵。目前由使用者把快取放到該位置；README「重現」以中性寫法說明取得方式，並註明交接方式尚未定案。
+- **缺少快取時的訊息**（已實作）：說明缺少快取與筆數、快取應放的位置（config 中的路徑），取得方式見 README「重現」；並註明 reproduce 不會呼叫 API、不會改讀 demo 快取。
+- **若 D-05 定案為「只把 `output/cache/llm/` 放進 repo」，屆時要做的事**：
+  - **`.gitignore`**：`term-project/.gitignore` 把 `output/` 改成 `output/*` → `!output/cache/` → `output/cache/*` → `!output/cache/llm/`，並保留 `output/cache/llm_demo/`。根目錄 `.gitignore` 也有 `output/` 與 `**/output/`；以 `git check-ignore -v` 驗證：`output/cache/llm/*.json` 不被忽略，`output/cache/llm_demo/`、`output/expansions/`、`output/runs/` 等仍被忽略。只有在 `git check-ignore -v` 證實根目錄的規則擋住 term-project 的例外時，才修改根目錄 `.gitignore`，且只加最少的例外行；驗證輸出記入 PR。
+  - **加入快取前的檢查**：480 個檔都在（`reproduce --check` 通過）；檔案內容不含 API key（搜尋 key 的環境變數值與 `api_key` 欄位）。這個 commit 只有資料檔，屬於 AGENTS Part I §4 的大型資料檔豁免（行數與檔案數）。
+  - **文件同步**：CONTRACTS §1.1 狀態改為 ✅ 並寫明採方案 (a) 的縮小版（只放快取）；DECISIONS D-05 改為 ✅，並在決策紀錄追加理由；README「新 clone 的 repo：取得擴展檔」章節改為以 `--postprocess-only` 從 repo 內的快取產生；`term-project/AGENTS.md` 的補充規則加上例外說明（`output/cache/llm/` 為正式 LLM 快取，重產需要付費 API 呼叫，因此進版控；其餘 `output/` 仍依根目錄 AGENTS §7.2 不進版控）。根目錄 AGENTS.md 不修改。
+  - **擴展檔不放進 repo**：幾秒內就能重產，而且每次重產 `meta.ts` 都會變，放進版控會讓工作目錄一直出現變更。
 
 ### 2.3 跳過與 `--force`
 
@@ -94,13 +95,15 @@
 
 ### 2.4 測試與驗證
 
-- **fixture 端對端測試**（暫存目錄；cfg 的 `output/` 路徑改指向暫存目錄；LLM 快取在測試中由 `fixtures/llm/mock_responses.json` 寫成正式快取格式）：(1) 跑完後產出總表；(2) 第二次執行時跳過索引與排序模型 run，`--force` 時全部重跑；(3) 缺原始檔時在步驟 0 停止，而且沒有產生任何產物；(4) 缺一筆快取時在步驟 1b 停止，訊息中列出缺少的筆數；(5) 快取路徑含 `llm_demo` 時拒絕執行；(6) §2.1 的零 API 測試；(7) 步驟 4～6 與 CLI 輸出相同。
-- **WANDS 乾淨目錄驗證**（T08-03 的表與快取都 commit 之後，結果記入 PR）：
-  1. `git archive HEAD term-project | tar -x -C <scratch>`，然後 `uv sync --locked`；確認匯出內容已含 `output/cache/llm/`。
+- **fixture 端對端測試**（暫存目錄；cfg 的 `output/` 路徑改指向暫存目錄；LLM 快取在測試中由 `fixtures/llm/mock_responses.json` 寫成正式快取格式）：(1) 跑完後產出總表；(2) 第二次執行時跳過索引與排序模型 run，`--force` 時全部重跑；(3) 缺原始檔時在步驟 0 停止，而且沒有產生任何產物；(4) 缺一筆快取時在步驟 0 停止，訊息中列出缺少的筆數；(5) 快取路徑含 `llm_demo` 時拒絕執行；(6) §2.1 的零 API 測試；(7) 步驟 4～6 與 CLI 輸出相同。
+- **WANDS 乾淨目錄驗證**（結果記入 PR）：
+  1. `git archive HEAD term-project | tar -x -C <scratch>`，然後 `uv sync --locked`；把 LLM 快取手動複製到暫存目錄的 `[qe] llm_cache_dir`。
   2. 照 README §2 下載 WANDS 並核對 hash。
   3. 以 `env -u <api_key_env>` 執行 `reproduce`。
   4. `diff docs/reports/results.md <repo>/docs/reports/results.md` 必須沒有差異；`results.csv` 也與開發環境的版本相同；確認 `output/cache/llm_demo/` 不存在。
 - **預估時間**：pipeline 約 1.5～2 分鐘（data 5 s＋index 16 s＋run 2 s＋擴展檔 5 s＋QE 8 s＋eval 20 s＋總表 15～20 s，加上 numba 初次編譯）。乾淨環境另需 `uv sync` 約 1～3 分鐘與 nltk 停用詞下載，合計約 5 分鐘（不含下載 WANDS）。
+- **落差（實作）**：(1) 快取完整性檢查併入步驟 0（以 `query.csv` 計算 key、不寫檔），`--check` 也能檢查，且同樣在建索引之前停止；(2) 原始檔的預期 blob SHA-1 放在新增的 `[data] raw_blob_sha1`（不 hardcode；以 Python 計算，`git archive` 匯出的目錄沒有 .git 也能核對）；(3) LLM prompt 路徑取自 B 的 `qe llm-generate` parser 預設值，避免與 CLI 不一致；(4) `rank_experiments.write_results(cfg)` 為總表的程式入口；(5) `main.test.py` 原把 reproduce 當骨架（預期「尚未實作」），改為列入已實作，「尚未實作」改以不存在的模組驗證（規格變更，同 `e013ea1` 的前例）；(6) `--force` 重建時會刪除整個索引目錄，含 `verify pyserini` 的索引（README 已註明）。
+- **驗證結果（2026-12-23）**：程式尚未 commit，因此以 `git archive HEAD` 匯出後再覆蓋 7 個未 commit 的檔案；WANDS 由本機 `dataset/` 複製（步驟 0 核對 blob SHA-1 一致）；快取手動複製 480 筆；`env -u LLM_API_KEY` 下執行，約 100 s 完成；`results.md` 與 repo 的版本逐位元組相同、`results.csv` 與開發環境相同、`llm_demo/` 不存在。
 
 ## 3. 決定
 
@@ -114,6 +117,6 @@
 | 6 | 參數對應 | 由 `reproduce.py` 自行處理，以 fixture 測試確認輸出與 CLI 相同 | 不依賴另一個模組新增函式；等價測試防止與 CLI 的行為不一致 |
 | 7 | 顯著性的引用 | 報告的顯著性一律引用 T08-03 總表；`summary.md` 的 Holm 校正範圍不在本計畫處理 | 總表的 family 定義明確且與 D-35 一致 |
 | 8 | 跳過策略 | 只跳過建索引與排序模型 run；`--force` 全部重跑 | 沿用既有機制；其餘步驟全部重跑只要約 35 s |
-| 9 | D-05 | 只把 `output/cache/llm/` 放進 repo；`.gitignore` 例外以 `git check-ignore -v` 驗證；同步更新 CONTRACTS §1.1、DECISIONS D-05、README，例外說明寫在 `term-project/AGENTS.md`（根目錄 AGENTS.md 不改）；根目錄 `.gitignore` 只在證實必要時加最少的例外行 | 快取只有約 2 MB，重產需要付費 API 呼叫；擴展檔可在幾秒內重產，`llm_demo/` 一律不放 |
+| 9 | D-05 | **暫不實作，待 D-05 定案**；屆時若採：只把 `output/cache/llm/` 放進 repo；`.gitignore` 例外以 `git check-ignore -v` 驗證；同步更新 CONTRACTS §1.1、DECISIONS D-05、README，例外說明寫在 `term-project/AGENTS.md`（根目錄 AGENTS.md 不改）；根目錄 `.gitignore` 只在證實必要時加最少的例外行 | D-05 尚未定案；若採此方案，理由為快取只有約 2 MB、重產需要付費 API 呼叫，擴展檔可在幾秒內重產，`llm_demo/` 一律不放 |
 | 10 | 是否重產 `rank_models` 與 `experiments.md` | 不重產 | 不在 DoD 內；`experiments.md` 含 git hash，重產後無法逐位元組比對 |
 | 11 | 驗收標準 | `docs/reports/results.md` 逐位元組相同；若跨機器出現浮點差異，改為比對 CSV 數值（誤差 ≤ 1e-6） | 同一台機器上的實測輸出完全可重現；跨機器保留合理容差 |

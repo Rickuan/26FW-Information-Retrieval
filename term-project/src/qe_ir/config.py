@@ -27,6 +27,7 @@ SCHEMA: dict[tuple[str, str], tuple[type, ...]] = {
     ("data", "dataset"): (str,),
     ("data", "raw_dir"): (str,),
     ("data", "license_file"): (str,),
+    ("data", "raw_blob_sha1"): (dict,),
     ("data", "processed_dir"): (str,),
     ("data", "features_drop_values"): (list,),
     ("data", "features_attr_only_values"): (list,),

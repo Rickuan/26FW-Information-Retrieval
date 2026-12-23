@@ -7,6 +7,8 @@
 dataset = "wands"
 raw_dir = "dataset/raw"                 # 手動下載，見 docs/specs/DATA.md
 license_file = "dataset/LICENSE"
+# `reproduce` 前置檢查（T08-02）：原始檔的 git blob SHA-1（同 README 第 2 步的 git hash-object；DATA.md）；表內的檔案都必須存在
+raw_blob_sha1 = { "product.csv" = "a415f7295dc0d90b3163ef606da611a4e9ddeca8", "query.csv" = "acb3c1f4cf1b775f494225afec79ec2163fc3e03", "label.csv" = "2c09a0d7b1f77f6040deb5873b5a90b8ef1e3ae9" }
 processed_dir = "output/processed/wands"
 # T01-02 features 篩選（D-09）：值為 drop 清單者整個 pair 丟掉；值為 attr-only 清單者只留 attribute。
 # 兩個清單都設 [] = 不篩選（features 原樣進 corpus）。
