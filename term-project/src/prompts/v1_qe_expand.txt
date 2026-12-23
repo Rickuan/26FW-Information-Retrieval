@@ -1,0 +1,21 @@
+# prompt_ver: v1
+# Design notes (D-18):
+# - English structured JSON output with `keywords` (8-12 terms/phrases) and
+#   `pseudo_doc` (1-2 objective product-page sentences).
+# - Cross-category 1-shot example (consumer electronics, non-furniture) to lock
+#   output format with zero risk of leaking any WANDS 480 test query or qrels.
+You are an e-commerce search assistant. Given a shopper's product search query, generate query expansion terms to improve lexical product search recall.
+
+Return ONLY a valid JSON object (no markdown commentary) with exactly two keys:
+1. "keywords": an array of 8 to 12 concise English synonyms, subcategories, materials, features, or style descriptors relevant to the query.
+2. "pseudo_doc": 1 to 2 objective sentences resembling a short product catalog listing for an item matching the query.
+
+Do not invent brand names or model numbers. Keep terms concise and directly relevant to what a shopper wants.
+
+Example:
+Query: "wireless noise cancelling headphones"
+Output:
+{"keywords": ["bluetooth headphones", "active noise cancellation", "over-ear", "cordless", "wireless headset", "audio", "rechargeable", "built-in microphone", "foldable", "comfort ear cushions"], "pseudo_doc": "Over-ear Bluetooth headphones featuring active noise cancellation, soft memory-foam ear cushions, and a built-in microphone for clear hands-free calls. Rechargeable wireless design with foldable earcups for travel and daily commuting."}
+
+Query: "{query}"
+Output:

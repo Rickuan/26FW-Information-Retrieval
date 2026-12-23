@@ -3769,7 +3769,11 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "matplotlib" },
     { name = "ranx" },
+]
+llm = [
+    { name = "openai" },
 ]
 verify = [
     { name = "pyserini" },
@@ -3786,8 +3790,11 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "ranx", specifier = ">=0.3.21" }]
-llm = []
+dev = [
+    { name = "matplotlib", specifier = ">=3.11.2" },
+    { name = "ranx", specifier = ">=0.3.21" },
+]
+llm = [{ name = "openai", specifier = ">=3.69.1" }]
 verify = [{ name = "pyserini", specifier = ">=2.5.0" }]
 web = [{ name = "streamlit", specifier = ">=1.69.0" }]
 

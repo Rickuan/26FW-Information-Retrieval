@@ -46,9 +46,8 @@ class MainTest(unittest.TestCase):
 
     def test_unimplemented_subcommands(self) -> None:
         # 骨架模組（沒有 run()）與 B 尚未建立的模組都回報「尚未實作」
-        # 已實作：index（T02-02）、run（T02-03）、verify（T02-06）、eval（T06-04）、rank-report（T04）、demo（T03）
-        for name in ["reproduce",  # A 的骨架模組（reproduce.py 尚無 run()）
-                     "qe", "analysis", "figures"]:  # B 尚未建立 qe.py、analysis.py、plots.py
+        # 已實作：index（T02-02）、run（T02-03）、verify（T02-06）、eval（T06-04）、rank-report（T04）、demo（T03）、qe（T05）、analysis/figures（T07）
+        for name in ["reproduce"]:  # A 的骨架模組（reproduce.py 尚無 run()）
             with self.subTest(name=name):
                 rc, _, err = _call([name])
                 self.assertEqual(rc, main.NOT_IMPLEMENTED)
@@ -56,7 +55,7 @@ class MainTest(unittest.TestCase):
 
     def test_implemented_subcommand_help(self) -> None:
         # argparse 的 -h 以 SystemExit(0) 結束
-        for name in ("env", "index", "run", "verify", "eval", "rank-report", "demo"):
+        for name in ("env", "index", "run", "verify", "eval", "rank-report", "demo", "qe", "analysis", "figures"):
             with self.subTest(name=name), self.assertRaises(SystemExit) as ctx:
                 _call([name, "-h"])
             self.assertEqual(ctx.exception.code, 0)

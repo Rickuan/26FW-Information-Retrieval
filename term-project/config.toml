@@ -34,9 +34,30 @@ category = 2
 features = 1
 description = 1
 
-[qe]
+[qe]                                    # 成員 B 維護（T05）；D-19～D-21
 expansion_dir = "output/expansions"
-# lambda_rocchio / lambda_rm3 / lambda_llm：⏳ 待 B 定值（D-19～D-21）
+feedback_model = "bm25"
+lambda_llm = 0.5
+llm_keywords_weight = 0.6
+lambda_rocchio = 0.6
+rocchio_fb_docs = 10
+rocchio_fb_terms = 20
+rocchio_gamma = 0.0
+lambda_rm3 = 0.5
+rm3_fb_docs = 10
+rm3_fb_terms = 20
+llm_cache_dir = "output/cache/llm"
+llm_demo_cache_dir = "output/cache/llm_demo"
+
+[llm]                                   # 成員 B 維護（T05）；D-17
+provider = "openai-compat"
+model = "gemini-3.5-flash-lite"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+temperature = 0.0
+max_budget_usd = 0.0
+rate_limit_rpm = 12                     # Free tier RPM=15，留餘裕防 429（RPD=500，480 query 約需 40 分鐘）
+max_retries = 3
+prompt_ver = "v1"
 
 [eval]                                  # 成員 B 維護（T06-01）；D-23、D-24、D-26、D-27
 grade_map = { Exact = 2, Partial = 1, Irrelevant = 0 }
