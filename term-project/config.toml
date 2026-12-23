@@ -7,6 +7,8 @@
 dataset = "wands"
 raw_dir = "dataset/raw"                 # 手動下載，見 docs/specs/DATA.md
 license_file = "dataset/LICENSE"
+# `reproduce` 前置檢查（T08-02）：原始檔的 git blob SHA-1（同 README 第 2 步的 git hash-object；DATA.md）；表內的檔案都必須存在
+raw_blob_sha1 = { "product.csv" = "a415f7295dc0d90b3163ef606da611a4e9ddeca8", "query.csv" = "acb3c1f4cf1b775f494225afec79ec2163fc3e03", "label.csv" = "2c09a0d7b1f77f6040deb5873b5a90b8ef1e3ae9" }
 processed_dir = "output/processed/wands"
 # T01-02 features 篩選（D-09）：值為 drop 清單者整個 pair 丟掉；值為 attr-only 清單者只留 attribute。
 # 兩個清單都設 [] = 不篩選（features 原樣進 corpus）。
@@ -104,6 +106,8 @@ disk_warn_gb = 5.0
 # T04-01 主表的 run：明確列出四個排序模型各一個（不從 [[experiments]] 推斷，消融等敏感度 run 不會混入主表）
 model_runs = ["wands__bm25__none__base", "wands__vsm__none__base",
               "wands__bm25f_a__none__w32211", "wands__bm25f_b__none__w32211"]
+# T08-03 結果總表（D-41）的 QE run：rocchio、rm3、llm 各一個（model = bm25）；λ 只來自 [qe]，產表時以 run meta 核對
+qe_runs = ["wands__bm25__rocchio__lam06", "wands__bm25__rm3__lam05", "wands__bm25__llm_v1__lam05"]
 # T04-08 k1 一維敏感度（D-38；不改主表）：只改 k1_sweep_model 的 k1，b 與欄位權重固定；
 # 主範圍 0.5～3.0、步長 0.25，加上主表值 1.2 作錨點，以及 3.5～8 的粗略尾端（確認最佳值是否落在主範圍邊界）
 k1_sweep_model = "bm25f_a"
@@ -117,6 +121,7 @@ output_dir = "output"
 runs_dir = "output/runs"
 experiments_report = "docs/reports/experiments.md"   # T04-02 實驗登錄表（由 rank-report registry 產生）
 k1_sweep_report = "docs/reports/k1_sensitivity.md"   # T04-08 k1 敏感度報告（由 rank-report k1-sweep 產生）
+results_report = "docs/reports/results.md"          # T08-03 結果總表（由 rank-report results 產生，進版控；D-41）
 
 [output]
 depth = 1000

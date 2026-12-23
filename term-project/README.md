@@ -96,6 +96,28 @@ uv run python src/main.py verify sanity                         # → output/eva
 
 `verify pyserini` 與 BM25 比對並標示是否達到 D-15 門檻（未達只標示，不當成失敗）；`verify sanity` 檢查 baseline run（第 5 步）的格式與指標，需要先有第 5 步的 run，Pyserini 部分沒有時顯示 SKIP。結果與差異來源記在 [docs/specs/DECISIONS.md](docs/specs/DECISIONS.md) 的 D-15、D-34。
 
+## 重現：`reproduce`
+
+一個指令從原始資料重跑到結果總表 [docs/reports/results.md](docs/reports/results.md)（T08-03）。**全程不呼叫 LLM API、不需要 API key，也不讀 demo 快取**（[CONTRACTS §9-7](docs/specs/CONTRACTS.md#9-技術注意事項)）。
+
+**需要先準備：**
+
+1. 環境：快速開始第 1 步（`uv sync`）。
+2. WANDS 原始檔：快速開始第 2 步。`reproduce` 會以 `config.toml` 的 `[data] raw_blob_sha1` 核對三個 CSV（與 `git hash-object` 相同）。
+3. LLM 正式快取：480 個 json，放到 `config.toml` 的 `[qe] llm_cache_dir`（預設 `output/cache/llm/`）。**快取的交接方式尚未定案**（D-05，見 [CONTRACTS §1.1](docs/specs/CONTRACTS.md#11-交接產物的版控)）；目前請向成員 B 取得後放到這個位置。
+
+```sh
+uv run python src/main.py reproduce --check   # 只做前置檢查：原始檔與 LLM 快取是否齊全（不到 1 秒）
+uv run python src/main.py reproduce           # 完整流程，約 1.5～2 分鐘
+```
+
+依序執行：前置檢查 → `data build`＋`validate` → `index build` → 4 個排序模型 run → Rocchio、RM3 擴展檔（本機計算）與 LLM 擴展檔（只讀正式快取，等同 `qe llm-generate --postprocess-only`）→ 3 個 QE run（λ 取自 `[qe]`）→ `eval` → `rank-report results`。任何一步失敗就停止，並印出原因與修正方式；例如缺少快取時，會列出缺少的筆數與 config 中的快取位置。
+
+- **跳過**：索引已存在且 corpus 相同時不重建；4 個排序模型 run 已存在且參數一致時不重跑（同 `run --grid`）。其餘步驟每次都重跑。
+- **`--force`**：重建索引並重跑全部 run。注意：重建會刪除整個索引目錄，包括 `verify pyserini` 放在裡面的 Pyserini 索引。
+- **產物**：`output/` 下的 processed 資料、索引、7 個 run、3 個擴展檔、`eval/`（`metrics.csv`、`per_query.csv`、`summary.md`、`tables/results.{csv,md}`），以及 `docs/reports/results.md`。
+- **確認結果**：`git diff docs/reports/results.md` 應該沒有差異（總表不含 git hash 與時間戳，可逐位元組比對）。
+
 ## Web demo
 
 輸入 query，並排比較各排序模型與 QE 方法的結果（Streamlit，D-29）。
