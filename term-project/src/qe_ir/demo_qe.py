@@ -3,7 +3,7 @@
 Rocchio／LLM 欄的 `(orig, expansion)` 來源：WANDS query 讀評估用擴展檔，自由輸入即時產生。
 介面對齊成員 B 分支 38526d2 的寫法；由 `[demo] qe_impl` 選擇實作：
 - `FakeB`：B merge 前的暫代品（CONTRACTS §8 的替代品：Rocchio stub、fixture 假擴展檔、Mock LLM）。
-- `RealB`：B 的 `qe_ir.prf`／`qe_ir.qe`／`qe_ir.llm`；**B 尚未 merge 進 main，這條路徑目前無法執行**。
+- `RealB`：B 的 `qe_ir.prf`／`qe_ir.qe`／`qe_ir.llm`（T05 已 merge；J2 起 config 預設使用）。
 web.py（UI 與查詢服務）只透過 `QEAdapter` 取用，不直接 import B 的模組。
 """
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,15 +28,30 @@ QE_COLUMNS = ("rocchio", "llm")
 DEFAULT_LAMBDA = 0.5  # [qe] lambda_* 缺值時的 fallback（config.toml 已有 D-19～D-21 定值），畫面標示「λ 未定」
 DEMO_CACHE_MARKER = "llm_demo"  # demo 快取目錄必須含此層（CONTRACTS §9-7；同 B 的 llm.DEMO_CACHE_MARKER）
 MOCK_PROMPT = "{query}"         # mock 模式的 prompt：Mock LLM 以 query 文字查固定回應
+# 擴展檔不存在時的取得方式（output/ 不進版控，D-05；新 clone 的 repo 沒有這些檔）
+EXPANSION_HOWTO = {
+    "rocchio": "uv run python src/main.py qe rocchio",
+    "llm": "向成員 B 取得正式快取放到 output/cache/llm/，再執行 "
+           "uv run python src/main.py qe llm-generate --postprocess-only（只讀快取，不呼叫 API）",
+}
 
 
 class LiveLLMError(Exception):
-    """即時 LLM 失敗（kind = "timeout" 或 "error"）；message 已去除 API key，可直接顯示。"""
+    """LLM 欄無法產生結果（kind = "timeout"／"error"：即時 LLM 失敗；"missing"：見 MissingExpansionError）；
+    message 已去除 API key，可直接顯示。"""
 
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
         self.kind = kind
         self.message = message
+
+
+class MissingExpansionError(LiveLLMError):
+    """WANDS query 在 LLM 擴展檔中沒有紀錄（檔案不存在，或檔中沒有這個 query）：不改為即時呼叫
+    （CONTRACTS §9-7，mock／live 皆同），只讓 LLM 欄顯示錯誤與取得方式（kind = "missing"，重試無效）。"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("missing", message)
 
 
 def describe_failure(exc: BaseException, secrets: tuple[str, ...] = ()) -> LiveLLMError:
@@ -199,11 +215,7 @@ class FakeB:
 
 
 class RealB:
-    """成員 B 的實作（`[demo] qe_impl = "b"`；B 分支 38526d2 的寫法）。
-
-    **B 尚未 merge 進 main，`qe_ir.prf`／`qe_ir.qe`／`qe_ir.llm` 不存在，這條路徑目前無法執行**；
-    J2 時以 B 的真實作驗證（項目見 plans/T03-demo.md）。
-    """
+    """成員 B 的實作（`[demo] qe_impl = "b"`）：T05 已 merge，由 RealBTest 以 fixture 驗證（J2，plans/T03-demo.md）。"""
 
     @staticmethod
     def rocchio_expander(engine: Any, cfg: Config) -> Any:
@@ -280,10 +292,16 @@ class QEAdapter:
         self.settings = settings
         self.b = b if b is not None else (RealB if settings.qe_impl == "b" else FakeB)
         self.records: dict[str, dict[str, dict[str, Any]]] = {}
+        self.paths: dict[str, Path] = {}    # 各方法設定的擴展檔路徑
+        self.missing: dict[str, Path] = {}  # 擴展檔不存在的方法 → 設定的路徑（demo 照常啟動，見 rocchio()／llm()）
         for method in QE_COLUMNS:
             if method in settings.names:
-                recs = self.b.load_expansions_jsonl(cfg.path("demo", f"{method}_expansion"),
-                                                    expected_analyzer_ver=engine.analyzer_ver)
+                path = self.paths[method] = cfg.path("demo", f"{method}_expansion")
+                if not path.is_file():
+                    self.missing[method] = path
+                    print(self._missing_notice(method), file=sys.stderr)
+                    continue
+                recs = self.b.load_expansions_jsonl(path, expected_analyzer_ver=engine.analyzer_ver)
                 self.records[method] = {str(r["qid"]): r for r in recs}
         self._rocchio = self.b.rocchio_expander(engine, cfg) if "rocchio" in settings.names else None
         self._llm_client: Any = llm_client
@@ -291,6 +309,30 @@ class QEAdapter:
         self.demo_cache_dir = cfg.path("demo", "llm_demo_cache_dir")
         if DEMO_CACHE_MARKER not in self.demo_cache_dir.parts:
             raise ValueError(f"[demo].llm_demo_cache_dir 必須含 {DEMO_CACHE_MARKER!r} 層：{self.demo_cache_dir}")
+
+    def _display_path(self, method: str) -> str:
+        path = self.paths[method]
+        try:
+            return str(path.relative_to(self.cfg.root))
+        except ValueError:
+            return str(path)
+
+    def _missing_notice(self, method: str) -> str:
+        """啟動時印在終端機的一行提示。"""
+        if method == "rocchio":
+            return (f"[demo] 找不到 Rocchio 擴展檔 {self._display_path(method)}：WANDS query 的 Rocchio 欄改為即時計算；"
+                    f"建議先執行 {EXPANSION_HOWTO['rocchio']}")
+        return (f"[demo] 找不到 LLM 擴展檔 {self._display_path(method)}：WANDS query 的 LLM 欄顯示錯誤（不即時呼叫 LLM）；"
+                f"取得方式：{EXPANSION_HOWTO['llm']}")
+
+    def missing_llm_message(self, qid: str, text: str) -> str:
+        """LLM 欄的錯誤訊息（WANDS query 沒有擴展檔紀錄）：區分「擴展檔不存在」與「擴展檔中沒有這個 query」。"""
+        path = self._display_path("llm")
+        if "llm" in self.missing:
+            what = f"缺少 LLM 擴展檔 {path}"
+        else:
+            what = f"LLM 擴展檔 {path} 中沒有這個 query（qid {qid}「{text}」）"
+        return f"{what}；WANDS query 只讀擴展檔，不即時呼叫 LLM。取得方式：{EXPANSION_HOWTO['llm']}"
 
     def lam(self, method: str) -> tuple[float, bool]:
         """(λ, 是否來自 config)；`[qe] lambda_{method}` 缺值時暫用 DEFAULT_LAMBDA。"""
@@ -308,6 +350,7 @@ class QEAdapter:
         return Expansion(dict(rec["orig"]), dict(rec["expansion"]), "擴展檔")
 
     def rocchio(self, text: str, qid: str | None) -> Expansion:
+        """WANDS query → 擴展檔；自由輸入，或擴展檔不存在時 → B 的 `expand()` 即時計算（來源顯示「即時」）。"""
         found = self._from_file("rocchio", text, qid)
         if found is not None:
             return found
@@ -318,13 +361,17 @@ class QEAdapter:
         return "即時（Mock LLM）" if self.settings.llm == "mock" else "即時 LLM"
 
     def llm(self, text: str, qid: str | None) -> Expansion:
-        """WANDS query → 擴展檔（來自正式快取）；自由輸入 → 即時 LLM。
+        """WANDS query → 擴展檔（來自正式快取），沒有紀錄則該欄錯誤；自由輸入 → 即時 LLM。
 
         即時呼叫的任何失敗（缺 key、逾時、網路、格式）都轉成 LiveLLMError，由查詢服務只標記 LLM 欄。
+        WANDS query（有 qid）在擴展檔中沒有紀錄時（檔案不存在或沒有這個 query），不論 mock／live 都不改為
+        即時呼叫（CONTRACTS §9-7），raise MissingExpansionError。
         """
         found = self._from_file("llm", text, qid)
         if found is not None:
             return found
+        if qid is not None:
+            raise MissingExpansionError(self.missing_llm_message(qid, text))
         try:
             rec = self.b.expand_query_live_for_demo(text, self._client(), **self._llm_kwargs())
         except Exception as exc:  # noqa: BLE001 - 即時 LLM 的任何失敗都只影響 LLM 欄

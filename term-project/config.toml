@@ -76,15 +76,16 @@ engine = "index"                        # "index"（正式索引，需先 index 
 columns = [["bm25", "bm25f_b"], "rocchio", "llm"]
 top_k = 10                              # 每欄顯示的卡片數
 port = 8501
-# Rocchio／LLM 欄（轉接層，plans/T03-demo.md §4）。B merge 前用暫代品與 fixture 假資料；J2 時改為 "b" 與正式擴展檔
-qe_impl = "fake"                        # "fake"（暫代品）｜"b"（B 的 prf／qe／llm）
-rocchio_expansion = "fixtures/expansions/rocchio__fixture.jsonl"   # WANDS query 的 Rocchio 欄讀此擴展檔
-llm_expansion = "fixtures/expansions/llm__fixture.jsonl"           # WANDS query 的 LLM 欄讀此擴展檔（來自正式快取）
+# Rocchio／LLM 欄（轉接層，plans/T03-demo.md §4）。J2：已改用 B 的實作；測試一律以 fixture + "fake" 覆寫
+qe_impl = "b"                           # "fake"（暫代品）｜"b"（B 的 prf／qe／llm）
+# output/ 不進版控（D-05）：檔案不存在時 demo 照常啟動並在終端機提示取得方式
+rocchio_expansion = "output/expansions/rocchio__d10_t20.jsonl"     # 不存在 → WANDS query 改為即時 expand()（qe rocchio 可重產）
+llm_expansion = "output/expansions/llm__gemini-3.5-flash-lite__v1.jsonl"  # 不存在或缺紀錄 → WANDS query 的 LLM 欄顯示錯誤（不即時呼叫，§9-7）
 llm = "mock"                            # 自由輸入的 LLM：mock（固定回應）｜live（即時呼叫，只寫 demo 快取）
 llm_mock_responses = "fixtures/llm/mock_responses.json"
 llm_timeout_s = 15                      # 即時 LLM 逾時上限（秒）；失敗或逾時只影響 LLM 欄、不寫入任何快取
 llm_demo_cache_dir = "output/cache/llm_demo"   # 即時 LLM 只寫這裡（CONTRACTS §9-7；必須含 llm_demo 層）
-llm_prompt = "src/prompts/v1_qe_expand.txt"    # live 模式的 prompt（B 的 v1；B merge 後才存在）
+llm_prompt = "src/prompts/v1_qe_expand.txt"    # live 模式的 prompt（B 的 v1）
 
 [verify]                                # T02-06 Pyserini 比對（D-15）：WANDS 480 個 query 的平均值；未達只標示、不當成失敗
 top10_overlap_min = 0.90

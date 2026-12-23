@@ -21,7 +21,9 @@ from qe_ir.testing import load_qrels, load_queries
 
 # 測試一律把 demo 快取寫到暫存目錄（含 llm_demo 層），不碰 output/cache/
 _TMP = tempfile.TemporaryDirectory()
-STUB = {"engine": "stub", "llm_demo_cache_dir": str(Path(_TMP.name) / "llm_demo")}
+STUB = {"engine": "stub", "llm_demo_cache_dir": str(Path(_TMP.name) / "llm_demo"),
+        # 測試不依 config.toml 的 J2 設定（output/ 擴展檔不進版控）：固定用 fixture 與暫代品
+        "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl"}
 
 
 def stub_config(**overrides):
@@ -357,6 +359,29 @@ class PageTest(unittest.TestCase):
         self.assertEqual(at.columns[1].caption[0].value, "來源：擴展檔　λ = 0.6")  # config.toml lambda_rocchio
         self.assertFalse([c for c in at.caption if "badge[" in c.value])  # 不再有獨立徽章
 
+    def test_missing_expansions_page(self) -> None:
+        """擴展檔都不存在（新 clone）：頁面照常啟動；Rocchio 欄來源為即時，LLM 欄顯示缺檔錯誤，其他欄照常。"""
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            missing = {"qe_impl": "b", "rocchio_expansion": str(Path(tmp) / "r.jsonl"),
+                       "llm_expansion": str(Path(tmp) / "l.jsonl")}
+            at = self.page(**missing)
+            self.assertFalse(at.exception)
+            at.selectbox(key="wands_qid").select("0").run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.columns[1].caption[0].value, "來源：即時　λ = 0.6")
+            self.assertEqual(len(at.error), 1)
+            self.assertEqual(len(at.columns[2].error), 1)
+            self.assertIn("缺少 LLM 擴展檔", at.columns[2].error[0].value)
+            self.assertIn("qe llm-generate --postprocess-only", at.columns[2].error[0].value)
+            captions = [c.value for c in at.columns[2].caption]
+            self.assertTrue(any("重新啟動 demo" in c for c in captions), captions)
+            self.assertFalse(any("重試" in c for c in captions), captions)  # 缺擴展檔：重試無效，不顯示重試說明
+            service = web.SearchService.from_config(stub_config(**missing))
+            results = service.search("red sofa", "0")
+            for i, col in enumerate(("bm25", "rocchio")):  # 其他欄照常顯示卡片
+                self.assertEqual(len(at.columns[i].expander), min(10, len(results[col].ranked)))
+                self.assertGreater(len(at.columns[i].expander), 0)
+
     def test_select_after_free_text_submit_searches_again(self) -> None:
         # bug：選過 WANDS query 後改成自由輸入並送出，再選同一個 query 不會觸發查詢（下拉選單的值沒變）
         at = self.page()
@@ -413,6 +438,8 @@ class PageTest(unittest.TestCase):
         self.assertEqual(len(at.error), 1)
         self.assertEqual(len(at.columns[2].error), 1)
         self.assertIn("沒有即時 LLM", at.columns[2].error[0].value)
+        self.assertIn("其他欄不受影響；再按一次「搜尋」重試。失敗的結果不寫入任何快取。",
+                      [c.value for c in at.columns[2].caption])  # 即時失敗：維持重試說明
         for i in range(2):
             self.assertGreater(len(at.columns[i].expander), 0)
         others = [c.value for c in at.columns[0].caption if "其他欄" in c.value]

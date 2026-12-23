@@ -17,7 +17,7 @@
 | 5 | 展開看 `explain()` 分數拆解（T03-04） | 否 | ✅ | `✨ feat(web): explain breakdown`（web.py、web.test.py）（待 commit） |
 | 6 | 轉接層（假 B）＋Rocchio／LLM 欄＋即時 LLM 失敗處理＋詞高亮與權重（T03-03） | 假檔 | ✅ | 第 1 段已 commit；拆檔 `🚚 refactor(web): move qe adapter to demo_qe`（web.py、demo_qe.py、兩個 test、CONTRACTS）；第 2 段 `✨ feat(web): live llm failure and demo cache isolation`（demo_qe.py、demo_qe.test.py、config.toml、config.py）、`✨ feat(web): term highlight and weights`（web.py、web.test.py）（待 commit） |
 | 6b | 回饋調整：三欄（第一欄切換 BM25／BM25F-b）、標註圓點、跨欄名次移入卡片、（無描述）、修下拉選單 bug | 否 | ✅ | `🐛 fix(web): reset wands dropdown after manual submit`、`✨ feat(web): three-column layout with switchable first column`、`📝 doc(tasks): update T03-01 DoD for three columns`（待 commit） |
-| 7 | J2：轉接層改接 B 的實作；手動檢查；README | B merge | ⏳ | `✨ feat(web): wire real qe`、`📝 doc(readme): demo` |
+| 7 | J2：轉接層改接 B 的實作；手動檢查；README。**註**：拿到 B 的 LLM 擴展檔前，WANDS query 的 LLM 欄顯示「缺少 LLM 擴展檔」錯誤，屬預期行為 | B merge | 🚧 | `✨ feat(web): wire real qe`、`📝 doc(readme): demo` |
 | 收尾 | 歸檔 `.done.T03-demo.md` | — | ⏳ | `🚚 doc(plan): archive T03 plan` |
 
 ## 1. 範圍與順序
@@ -105,6 +105,7 @@ st.form（WANDS 下拉 ＋ 自由輸入 ＋ 送出）
 - **落差（第 2 步）**：`[demo]` 本步只加 `engine`、`columns`、`top_k`、`port`（登記 SCHEMA），QE 相關鍵到第 6 步再加。啟動命令加 `--server.address localhost`：Streamlit 預設聽所有介面並向外查詢本機的外部 IP，本機 demo 不需要。`main.test.py` 原本把 `demo` 列為「尚未實作」，因規格（T03 實作）改列為已實作。
 - **落差（第 1 步）**：正式引擎除了比對 sha256，也檢查 corpus 的 docid 集合與索引相同；錯誤一律 `RuntimeError`（已寫入 API.md）。WANDS 實測：首次 `doc()` 0.47 s。
 - **落差（第 0 步）**：OVERVIEW 加分表 #11 不刪除，改以刪除線標「已併入必做 T03-01」，避免後續編號（TASKS_A／TASKS_B 以 #編號引用）全部位移。
+- **落差（第 7 步 J2，2026-12-23）**：Rocchio 欄改用 B 的實作＋本機 `qe rocchio` 重產的正式擴展檔（480 query 名次與 nDCG@10 與 `wands__bm25__rocchio__lam06` 逐筆相同；重產 run 的 nDCG@10 0.7223、RM3 0.7293 與 B 報告一致）；`llm_expansion` 指向 B 的正式檔名，檔到位即生效。擴展檔不存在時 demo 照常啟動：Rocchio 改即時 `expand()`；**WANDS query 在 LLM 擴展檔中沒有紀錄（不存在或缺該 query）時，mock／live 一律不走即時，LLM 欄顯示錯誤**（status `missing`，區分兩種原因，只顯示取得方式、不顯示重試；取代第 6 步「會走即時路徑」）。測試 helper 固定用 fixture＋`fake`，不依 config 的 J2 設定。
 - **轉接層**拆至 `demo_qe.py`（2026-12-22；web.py 達 647 行），CONTRACTS §1 檔案表已加列（負責人 A）。
 
 ## 附錄：已知的接點缺漏（依 B 分支 `38526d2`）
