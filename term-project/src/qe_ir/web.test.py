@@ -354,7 +354,7 @@ class PageTest(unittest.TestCase):
                              [f"**nDCG@10** {ndcg[col]:.4f}"])
             dots = [card.label.split(" ")[0] for card in at.columns[i].expander]
             self.assertEqual(dots, [web.dot(service.label("0", d)) for d, _ in results[col].ranked[:10]])
-        self.assertEqual(at.columns[1].caption[0].value, "來源：擴展檔　λ 未定（暫用 0.5）")
+        self.assertEqual(at.columns[1].caption[0].value, "來源：擴展檔　λ = 0.6")  # config.toml lambda_rocchio
         self.assertFalse([c for c in at.caption if "badge[" in c.value])  # 不再有獨立徽章
 
     def test_select_after_free_text_submit_searches_again(self) -> None:

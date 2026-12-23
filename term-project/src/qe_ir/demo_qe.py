@@ -24,7 +24,7 @@ if TYPE_CHECKING:  # 只供型別標註；web.py 在執行期匯入本模組，�
     from qe_ir.web import DemoSettings
 
 QE_COLUMNS = ("rocchio", "llm")
-DEFAULT_LAMBDA = 0.5  # [qe] lambda_* 缺值時暫用（B 的 [qe] 尚未 merge），畫面標示「λ 未定」
+DEFAULT_LAMBDA = 0.5  # [qe] lambda_* 缺值時的 fallback（config.toml 已有 D-19～D-21 定值），畫面標示「λ 未定」
 DEMO_CACHE_MARKER = "llm_demo"  # demo 快取目錄必須含此層（CONTRACTS §9-7；同 B 的 llm.DEMO_CACHE_MARKER）
 MOCK_PROMPT = "{query}"         # mock 模式的 prompt：Mock LLM 以 query 文字查固定回應
 

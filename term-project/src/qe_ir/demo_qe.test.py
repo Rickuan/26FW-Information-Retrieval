@@ -182,17 +182,17 @@ class QEAdapterTest(unittest.TestCase):
         self.assertIn("couch", exp.expansion)
 
     def test_lambda_from_config(self) -> None:
-        self.assertEqual(self.qe.lam("rocchio"), (0.5, False))  # main 的 config 尚無 [qe] lambda_*
+        self.assertEqual(self.qe.lam("rocchio"), (0.6, True))  # config.toml [qe] lambda_rocchio（D-20）
         cfg = stub_config()
-        cfg.data["qe"]["lambda_rocchio"] = 0.6
+        del cfg.data["qe"]["lambda_rocchio"]  # 缺值時 fallback 到 DEFAULT_LAMBDA
         qe = demo_qe.QEAdapter(self.service.engine, cfg, web.load_settings(cfg))
-        self.assertEqual(qe.lam("rocchio"), (0.6, True))
+        self.assertEqual(qe.lam("rocchio"), (demo_qe.DEFAULT_LAMBDA, False))
 
     def test_qe_column_scores_composed_query_with_bm25(self) -> None:
         r = self.service.column("rocchio", "red sofa", "0")
         rec = {e["qid"]: e for e in load_expansions("rocchio")}["0"]
-        final = demo_qe.FakeB.compose(rec["orig"], rec["expansion"], 0.5)
-        self.assertEqual((r.model, r.query, r.lam_from_config), ("bm25", final, False))
+        final = demo_qe.FakeB.compose(rec["orig"], rec["expansion"], 0.6)  # config.toml lambda_rocchio
+        self.assertEqual((r.model, r.query, r.lam_from_config), ("bm25", final, True))
         self.assertEqual(list(r.ranked), self.service.engine.search(final, "bm25", k=1000))
 
     def test_service_requires_adapter_for_qe_columns(self) -> None:
