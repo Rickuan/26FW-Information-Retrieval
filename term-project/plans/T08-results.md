@@ -1,16 +1,16 @@
 # T08 結果總表（T08-03）與重現流程（T08-02）
 
 > Task 與 DoD 見 [TASKS_SHARED](../docs/specs/TASKS_SHARED.md)；評估協議見 [CONTRACTS §10](../docs/specs/CONTRACTS.md#10-評估協議)；主表參數見 [CONTRACTS §6](../docs/specs/CONTRACTS.md#6-排序模型定義) 與 D-19～D-21；檢定設定見 D-26、D-35；交接方式見 D-05／[CONTRACTS §1.1](../docs/specs/CONTRACTS.md#11-交接產物的版控)。
-> 程式：`rank_experiments.py`（T08-03，新增 `rank-report results`）、`reproduce.py`（T08-02）及其 `*.test.py`。兩個 task 在同一個分支 `feat/term-project-T08-results` 進行、開一個 PR（`term-project/AGENTS.md`：一個 epic 一個 PR），T08-03 先做。
+> 程式：`rank_experiments.py`（T08-03，新增 `rank-report results`）、`reproduce.py`（T08-02）及其 `*.test.py`。兩個 task 在同一個分支 `feat/term-project-T08-reproduce-and-results-draft` 進行、開一個 PR（`term-project/AGENTS.md`：一個 epic 一個 PR），T08-03 先做。
 
 ## Task Tracking（⏳ 待辦／🚧 進行中／✅ 完成）
 
 | Task | 項目 | 狀態 | Commit 規劃 / hash |
 |---|---|---|---|
-| T08-03 | CONTRACTS §2 新增「結果總表」；DECISIONS 新增 D-41（§3 的 1～5 項） | ⏳ | `📝 doc(contracts): register results table`、`📝 doc(decisions): D-41 results table` |
-| T08-03 | config：`[rank_report] qe_runs`、`[paths] results_report`（同步 SCHEMA） | ⏳ | `🔧 chore(config): results table runs` |
-| T08-03 | `rank-report results`：兩組 family 檢定、CSV＋Markdown（fixture 測試） | ⏳ | `♻️ refactor(rank-report): family-aware model_table`、`✨ feat(rank-report): results table` |
-| T08-03 | WANDS 產表 → `docs/reports/results.md` | ⏳ | `📝 doc(reports): results table` |
+| T08-03 | CONTRACTS §2 新增「結果總表」；DECISIONS 新增 D-41（§3 的 1～5 項） | ✅ 未 commit | `📝 doc(contracts): register results table`、`📝 doc(decisions): D-41 results table` |
+| T08-03 | config：`[rank_report] qe_runs`、`[paths] results_report`（同步 SCHEMA） | ✅ 未 commit | `🔧 chore(config): results table runs` |
+| T08-03 | `rank-report results`：兩組 family 檢定、CSV＋Markdown（fixture 測試） | ✅ 未 commit | `♻️ refactor(rank-report): family-aware model_table`、`✨ feat(rank-report): results table` |
+| T08-03 | WANDS 產表 → `docs/reports/results.md` | ✅ 未 commit | `📝 doc(reports): results table` |
 | T08-02 | D-05 定案：CONTRACTS §1.1、DECISIONS D-05、`term-project/AGENTS.md` 補充規則加例外說明（根目錄 AGENTS.md 不改） | ⏳ | `📝 doc(contracts): D-05 track formal LLM cache`、`📝 doc(agents): output exception for LLM cache` |
 | T08-02 | `term-project/.gitignore` 例外（以 `git check-ignore -v` 驗證，根目錄 `.gitignore` 只在必要時改）；加入 `output/cache/llm/`（§2.2） | ⏳ | `🔧 chore(gitignore): track formal LLM cache`、`🔧 chore(data): add formal LLM cache` |
 | T08-02 | 前置檢查（原始檔、LLM 快取、demo 快取防呆）（fixture 測試） | ⏳ | `✨ feat(reproduce): preflight checks` |
@@ -50,7 +50,9 @@
 - 重新產生：`uv run python src/main.py rank-report results`（加 `--fixture` 時須搭配 `--out-dir`）。
 - 登錄 CONTRACTS §2，先改契約再改程式。
 
-**測試（fixture）**：(1) 每個 family 各自校正，m 為 3＋3；(2) 排序模型 family 的列與 `models` 的輸出相同；(3) QE run 的 λ 不符時報錯；(4) `qe_runs` 名稱不合 CONTRACTS §4 或 model ≠ bm25 時報錯；(5) Markdown 不含 git hash；(6) `rank_models.csv` 迴歸測試。QE 使用 fixture 的 run 與擴展檔（`fixtures/runs/`、`fixtures/expansions/`）。
+**測試（fixture）**：(1) 每個 family 各自校正，m 為 3＋3；(2) 排序模型 family 的列與 `models` 的輸出相同；(3) QE run 的 λ 不符時報錯；(4) `qe_runs` 名稱不合 CONTRACTS §4 或 model ≠ bm25 時報錯；(5) Markdown 不含 git hash；(6) `rank_models.csv` 迴歸測試。QE 使用 fixture 的擴展檔（`fixtures/expansions/`）。
+
+**落差（實作）**：(1) `--fixture` 的 QE 結果改為以 fixture 索引＋擴展檔、依 `[qe]` λ 在記憶體中組合（B 的 `qe.compose`），不讀 `fixtures/runs/`：那裡只有 Rocchio 一個 QE run，且 meta 的 `analyzer_ver` 為 stub 版；meta 核對另以測試中寫出的 7 個 run 驗證。(2) meta 核對另加 `extra.qe` 等於方法、LLM run 的 config 快照中 `[llm] model`／`prompt_ver` 與目前設定相同。(3) `--out-dir` 指定時只寫該目錄，不更新 `docs/reports/results.md`。**驗證**：排序模型列與 `rank_models.csv` 逐欄相同；同一指令重跑逐位元組相同；`rank_models.csv`／`.md` 在重構前後逐位元組相同；全部測試通過。
 
 ## 2. T08-02 `reproduce` 子命令（T08-03 之後）
 

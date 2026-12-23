@@ -33,6 +33,11 @@ T04-08（D-38）：`rank-report k1-sweep` 對 `[rank_report] k1_sweep_model`（b
 檢定一律呼叫 B 的工具。報告寫到 `[paths] k1_sweep_report`。
 
 T04-06、T04-07 放棄（D-38）。
+
+T08-03（plans/T08-results.md §1、D-41）：`rank-report results` 產生結果總表：`[rank_report] model_runs` 的 4 個排序模型
+與 `qe_runs` 的 3 個 QE run。計算與 `models` 共用 `model_table()`（以 `families` 分成排序模型、QE 兩個 family，
+每個指標 × family 各自做 Holm）；QE run 的 meta 須為 bm25 且 λ 等於 `[qe]` 主表值。輸出 `{eval_dir}/tables/results.{csv,md}`，
+Markdown 另寫到 `[paths] results_report`（版控；不含 git hash 與時間戳，供 T08-02 重現時逐位元組比對）。
 """
 
 from __future__ import annotations
@@ -47,12 +52,14 @@ from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import runs as runs_mod
 
-HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）／k1-sweep（T04-08 k1 敏感度）"
+HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）／k1-sweep（T04-08 k1 敏感度）／results（T08-03 結果總表）"
 
 Ranked = list[tuple[str, float]]
 TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
 CONDENSED = "ndcg@10_condensed"
 CSV_FIELDS = ("run_name", "metric", "value", "delta", "raw_p", "adj_p", "is_sig")
+RESULTS_FIELDS = ("run_name", "family", "metric", "value", "delta", "raw_p", "adj_p", "is_sig")
+QE_LAMBDA_KEYS = {"rocchio": "lambda_rocchio", "rm3": "lambda_rm3", "llm": "lambda_llm"}  # 依此順序排列
 MODEL_ORDER = {m: i for i, m in enumerate(("bm25", "vsm", "bm25f_a", "bm25f_b"))}
 
 
@@ -73,19 +80,35 @@ def b_ties_follow_contract() -> bool:
     return means["ndcg@10"] == 1.0
 
 
+def _check_families(results_by_run: Mapping[str, Any], baseline: str,
+                    families: Mapping[str, Sequence[str]]) -> None:
+    """family 須互斥、不含 baseline，且合起來恰為全部非 baseline run。"""
+    listed = [r for runs in families.values() for r in runs]
+    others = sorted(r for r in results_by_run if r != baseline)
+    if len(listed) != len(set(listed)) or baseline in listed or sorted(listed) != others:
+        raise ValueError(f"family {dict(families)} 必須恰好分配全部非 baseline run {others}")
+
+
 def model_table(
     results_by_run: Mapping[str, Mapping[str, Ranked]],
     qrels: Mapping[str, Mapping[str, int]],
     baseline: str,
     settings: Mapping[str, Any],
     seed: int,
+    families: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """回傳 CSV 列（CONTRACTS §2「排序模型比較表」）：每個 run × 每個指標一列。
+    """回傳 CSV 列（CONTRACTS §2「排序模型比較表」「結果總表」）：每個 run × 每個指標一列。
 
     `settings` 為 `evaluate.eval_settings()` 的結果。baseline 列的 delta、p 值、is_sig 為 None。
+    `families`（T08-03，D-41）：{family 名稱: [run...]}，每個指標 × family 各自做一次多重比較校正；列依
+    baseline、各 family（依給定順序）排列，每列另有 `family` 鍵（baseline 列為 "baseline"）。
+    None 時全部非 baseline run 為同一個 family `model`，列依 `sort_runs()` 排列（T04-01）。
     """
     if baseline not in results_by_run:
         raise ValueError(f"baseline {baseline!r} 不在 run 清單中")
+    if families is None:
+        families = {"model": [r for r in sort_runs(results_by_run) if r != baseline]}
+    _check_families(results_by_run, baseline, families)
     map_depth = int(settings["map_depth"])
     kw = {"binary_threshold": int(settings["binary_threshold"]), "map_depth": map_depth}
     means: dict[str, dict[str, float]] = {}
@@ -97,27 +120,29 @@ def model_table(
         per_query[name] = pq
 
     sig: dict[tuple[str, str], dict[str, Any]] = {}
-    targets = [r for r in results_by_run if r != baseline]
-    for short in TESTED_METRICS:
-        metric = f"map@{map_depth}" if short == "map" else short
+    for targets in families.values():
         if not targets:
-            break
-        rows = ev.significance_test(
-            per_query[baseline][metric],
-            {r: per_query[r][metric] for r in targets},
-            method=str(settings["sig_test"]),
-            mtc_method=str(settings["mtc_method"]),
-            alpha=float(settings["alpha"]),
-            seed=seed,
-        )
-        for row in rows:
-            sig[(row["run_name"], metric)] = row
+            continue
+        for short in TESTED_METRICS:
+            metric = f"map@{map_depth}" if short == "map" else short
+            rows = ev.significance_test(
+                per_query[baseline][metric],
+                {r: per_query[r][metric] for r in targets},
+                method=str(settings["sig_test"]),
+                mtc_method=str(settings["mtc_method"]),
+                alpha=float(settings["alpha"]),
+                seed=seed,
+            )
+            for row in rows:
+                sig[(row["run_name"], metric)] = row
 
+    family_of = {r: f for f, runs in families.items() for r in runs}
     out: list[dict[str, Any]] = []
-    for name in sort_runs(results_by_run):
+    for name in [baseline, *family_of]:
         for metric in metric_names(map_depth):
             value = means[name][metric]
-            row: dict[str, Any] = {"run_name": name, "metric": metric, "value": value,
+            row: dict[str, Any] = {"run_name": name, "family": family_of.get(name, "baseline"),
+                                   "metric": metric, "value": value,
                                    "delta": None, "raw_p": None, "adj_p": None, "is_sig": None}
             if name != baseline:
                 row["delta"] = value - means[baseline][metric]
@@ -143,16 +168,22 @@ def _fmt(v: Any, spec: str) -> str:
     return "" if v is None else format(v, spec)
 
 
-def write_table_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> Path:
-    """`run_name,metric,value,delta,raw_p,adj_p,is_sig`；數值 6 位小數，空值留空。"""
+def write_table_csv(path: Path, rows: Sequence[Mapping[str, Any]],
+                    fields: Sequence[str] = CSV_FIELDS) -> Path:
+    """預設 `run_name,metric,value,delta,raw_p,adj_p,is_sig`；數值 6 位小數，空值留空。
+
+    `fields` 為 `RESULTS_FIELDS` 時多一欄 `family`（T08-03 結果總表）。
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(CSV_FIELDS)
+        w.writerow(fields)
         for r in rows:
             sig = "" if r["is_sig"] is None else str(bool(r["is_sig"])).lower()
-            w.writerow([r["run_name"], r["metric"], _fmt(r["value"], ".6f"), _fmt(r["delta"], ".6f"),
-                        _fmt(r["raw_p"], ".6g"), _fmt(r["adj_p"], ".6g"), sig])
+            cells = {"run_name": r["run_name"], "family": r.get("family", ""), "metric": r["metric"],
+                     "value": _fmt(r["value"], ".6f"), "delta": _fmt(r["delta"], ".6f"),
+                     "raw_p": _fmt(r["raw_p"], ".6g"), "adj_p": _fmt(r["adj_p"], ".6g"), "is_sig": sig}
+            w.writerow([cells[f] for f in fields])
     return path
 
 
@@ -163,12 +194,6 @@ def format_markdown(rows: Sequence[Mapping[str, Any]], *, baseline: str, setting
     by_run: dict[str, dict[str, Mapping[str, Any]]] = {}
     for r in rows:
         by_run.setdefault(r["run_name"], {})[r["metric"]] = r
-
-    def cell_tested(r: Mapping[str, Any]) -> list[str]:
-        if r["delta"] is None:
-            return [f"{r['value']:.4f}", "—", "—"]
-        star = "*" if r["is_sig"] else ""
-        return [f"{r['value']:.4f}", f"{r['delta']:+.4f}{star}", f"{r['adj_p']:.3g}"]
 
     head = ["model", "run", "nDCG@10", "Δ", "adj p", "Recall@100", "Δ", "adj p",
             "MAP", "Δ", "adj p", "judged@10", "Δ judged@10"]
@@ -182,7 +207,7 @@ def format_markdown(rows: Sequence[Mapping[str, Any]], *, baseline: str, setting
         model = name.split("__")[1] if name.count("__") == 3 else name
         j = m["judged@10"]
         cells = [model + ("（baseline）" if name == baseline else ""), f"`{name}`",
-                 *cell_tested(m["ndcg@10"]), *cell_tested(m["recall@100"]), *cell_tested(m[map_metric]),
+                 *_cells_tested(m["ndcg@10"]), *_cells_tested(m["recall@100"]), *_cells_tested(m[map_metric]),
                  f"{j['value']:.4f}", "—" if j["delta"] is None else f"{j['delta']:+.4f}"]
         lines.append("| " + " | ".join(cells) + " |")
 
@@ -257,6 +282,168 @@ def fixture_runs(cfg: Any) -> tuple[dict[str, dict[str, Ranked]], dict[str, dict
         results[name] = {q["qid"]: engine.search_text(q["query"], model, k=depth) for q in queries}
     qrels = ev.load_qrels_dict(fx / "qrels.tsv")
     return results, qrels, [f"fixture，`analyzer_ver` {engine.analyzer_ver}"]
+
+
+# ---------- T08-03 結果總表 ----------
+
+def qe_method(run_name: str) -> str:
+    """run 名稱的 qe 段 → 方法（`llm_v1` → `llm`）；不是 rocchio／rm3／llm → ValueError。"""
+    tag = run_name.split("__")[2]
+    method = "llm" if tag.startswith("llm") else tag
+    if method not in QE_LAMBDA_KEYS:
+        raise ValueError(f"{run_name}：qe 段 {tag!r} 不是 {tuple(QE_LAMBDA_KEYS)} 之一")
+    return method
+
+
+def qe_runs(cfg: Any) -> list[str]:
+    """T08-03 的 QE run：`[rank_report] qe_runs`，rocchio、rm3、llm 各一個且 model 為 bm25；依 rocchio、rm3、llm 排列。"""
+    names = [str(n) for n in cfg.get("rank_report", "qe_runs")]
+    for n in names:
+        runs_mod.check_run_name(n)
+        if n.split("__")[1] != "bm25":
+            raise ValueError(f"[rank_report] qe_runs 的 model 必須是 bm25：{n}")
+    methods = [qe_method(n) for n in names]
+    if sorted(methods) != sorted(QE_LAMBDA_KEYS):
+        raise ValueError(f"[rank_report] qe_runs 必須是 {tuple(QE_LAMBDA_KEYS)} 各一個 run，目前為 {methods}")
+    order = list(QE_LAMBDA_KEYS)
+    return sorted(names, key=lambda n: order.index(qe_method(n)))
+
+
+def qe_lambda(cfg: Any, method: str) -> float:
+    """主表 λ：`[qe] lambda_{method}`（D-19～D-21）。"""
+    return float(cfg.get("qe", QE_LAMBDA_KEYS[method]))
+
+
+def check_results_meta(cfg: Any, paths: Sequence[Path], qe_names: Sequence[str]) -> str:
+    """核對 7 個 run 的 meta（D-41）；回傳共同的 `analyzer_ver`。
+
+    所有 run 都要有 meta 且 `analyzer_ver` 相同；QE run 的 `extra.model` 為 bm25、`extra.qe` 為該方法、
+    `extra.lambda` 等於 `[qe]` 的主表 λ；LLM run 的 config 快照中 `[llm] model`、`prompt_ver` 與目前設定相同。
+    """
+    vers: dict[str, str] = {}
+    for p in paths:
+        try:
+            meta = runs_mod.read_meta(p)
+        except (FileNotFoundError, ValueError, runs_mod.RunFormatError) as exc:
+            raise ValueError(f"`{p.stem}` 缺少或無法讀取 meta：{exc}") from exc
+        vers[p.stem] = str(meta.get("analyzer_ver"))
+        if p.stem not in qe_names:
+            continue
+        method, extra = qe_method(p.stem), meta.get("extra") or {}
+        want = qe_lambda(cfg, method)
+        lam = extra.get("lambda")
+        if extra.get("model") != "bm25" or extra.get("qe") != method:
+            raise ValueError(f"`{p.stem}`：meta 的 model／qe 為 {extra.get('model')!r}／{extra.get('qe')!r}，"
+                             f"應為 'bm25'／{method!r}")
+        if not isinstance(lam, (int, float)) or abs(float(lam) - want) > 1e-9:
+            raise ValueError(f"`{p.stem}`：meta 的 λ = {lam!r}，與主表 [qe] {QE_LAMBDA_KEYS[method]} = {want} 不同；"
+                             "請以主表 λ 重跑（qe run）")
+        if method == "llm":
+            snap = (meta.get("config") or {}).get("llm") or {}
+            for key in ("model", "prompt_ver"):
+                if key in snap and snap[key] != cfg.get("llm", key):
+                    raise ValueError(f"`{p.stem}`：產生時的 [llm] {key} = {snap[key]!r}，與目前設定 "
+                                     f"{cfg.get('llm', key)!r} 不同")
+    if len(set(vers.values())) != 1:
+        raise ValueError(f"run 的 `analyzer_ver` 不一致：{vers}")
+    return next(iter(vers.values()))
+
+
+def fixture_qe_runs(cfg: Any) -> dict[str, dict[str, Ranked]]:
+    """fixture：以正式引擎與 fixture 擴展檔，依 `[qe]` 的 λ 在記憶體中組合並檢索（呼叫 B 的 `qe.compose`）。
+
+    run 名稱為 `qe_runs` 把 dataset 換成 `fixture`；擴展檔為 `fixtures/expansions/{method}__fixture.jsonl`。
+    """
+    from qe_ir import qe as qe_mod
+
+    fx = cfg.path("paths", "fixtures_dir")
+    engine = api.open_engine("index", corpus_path=fx / "processed" / "corpus.jsonl", cfg=cfg)
+    depth = int(cfg.get("output", "depth"))
+    out: dict[str, dict[str, Ranked]] = {}
+    for name in qe_runs(cfg):
+        method = qe_method(name)
+        records = qe_mod.load_expansions_jsonl(fx / "expansions" / f"{method}__fixture.jsonl",
+                                               expected_analyzer_ver=engine.analyzer_ver)
+        lam = qe_lambda(cfg, method)
+        res = {}
+        for rec in records:
+            q = qe_mod.compose(rec.get("orig", {}), rec.get("expansion", {}), lam)
+            res[str(rec["qid"])] = engine.search(q, "bm25", k=depth) if q else []
+        out["fixture__" + name.split("__", 1)[1]] = res
+    return out
+
+
+def _cells_tested(r: Mapping[str, Any]) -> list[str]:
+    if r["delta"] is None:
+        return [f"{r['value']:.4f}", "—", "—"]
+    star = "*" if r["is_sig"] else ""
+    return [f"{r['value']:.4f}", f"{r['delta']:+.4f}{star}", f"{r['adj_p']:.3g}"]
+
+
+def format_results(rows: Sequence[Mapping[str, Any]], *, baseline: str, settings: Mapping[str, Any],
+                   n_queries: int, lambdas: Mapping[str, float], notes: Sequence[str] = (),
+                   provisional: bool = False) -> str:
+    """T08-03 總表的 Markdown：單一表格（baseline、排序模型、QE 三段）＋ condensed-list 對照列。
+
+    不寫 git hash 與時間戳：T08-02 重現時要能與版控中的 `docs/reports/results.md` 逐位元組比對。
+    """
+    map_metric = f"map@{int(settings['map_depth'])}"
+    by_run: dict[str, dict[str, Mapping[str, Any]]] = {}
+    family: dict[str, str] = {}
+    for r in rows:
+        by_run.setdefault(r["run_name"], {})[r["metric"]] = r
+        family[r["run_name"]] = r["family"]
+
+    def label(name: str) -> str:
+        if name == baseline:
+            return "bm25（baseline）"
+        if family[name] == "qe":
+            m = qe_method(name)
+            return f"{m}（λ = {lambdas[m]:g}）"
+        return name.split("__")[1]
+
+    head = ["方法", "run", "nDCG@10", "Δ", "adj p", "Recall@100", "Δ", "adj p",
+            "MAP", "Δ", "adj p", "judged@10", "Δ judged@10"]
+    sections = {"model": "**排序模型**", "qe": "**QE（bm25 + λ）**"}
+    lines = []
+    if provisional:
+        lines += ["> **暫定**：成員 B 的 `evaluate_run()` 尚未依 `api.sort_key` 處理同分文件（D-36），"
+                  "修正後以同一指令重跑。", ""]
+    lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    prev = "baseline"
+    for name in by_run:
+        if family[name] != prev:
+            prev = family[name]
+            lines.append("| " + " | ".join([sections[prev]] + [""] * (len(head) - 1)) + " |")
+        m, j = by_run[name], by_run[name]["judged@10"]
+        cells = [label(name), f"`{name}`", *_cells_tested(m["ndcg@10"]), *_cells_tested(m["recall@100"]),
+                 *_cells_tested(m[map_metric]), f"{j['value']:.4f}",
+                 "—" if j["delta"] is None else f"{j['delta']:+.4f}"]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    lines += ["", "對照（condensed-list：移除未標註文件後重算，不檢定；結論以上表為準，偏差見附註）：", "",
+              "| 方法 | condensed nDCG@10 | Δ |", "|---|---|---|"]
+    for name in by_run:
+        c = by_run[name][CONDENSED]
+        lines.append(f"| {label(name)} | {c['value']:.4f} | {'—' if c['delta'] is None else format(c['delta'], '+.4f')} |")
+
+    models = [n.split("__")[1] for n in by_run if family[n] == "model"]
+    qes = [qe_method(n) for n in by_run if family[n] == "qe"]
+    lam_text = "、".join(f"{m} {lambdas[m]:g}" for m in qes)
+    lines += ["", f"- n = {n_queries} 個 query（沒有結果或沒有相關文件的 query 以 0 計入）；baseline `{baseline}`。",
+              f"- 檢定：{settings['sig_test']}（配對）、α = {settings['alpha']}、多重比較校正 {settings['mtc_method']}；"
+              f"nDCG@10、Recall@100、MAP 每個指標分兩個 family：排序模型（{'、'.join(models)}）與 QE（{'、'.join(qes)}），"
+              f"各自校正（m = {len(models)}、{len(qes)}）；共 {3 * (len(models) + len(qes))} 個檢定，未做全域校正。"
+              "`*` 表示 adj p < α。judged@10 只描述、不檢定（D-35、D-41）。",
+              "- 排序模型的列與 `rank_models.md`（T04-01）相同。",
+              f"- QE 皆以 bm25 計分，λ 為 `[qe]` 的主表值（D-19～D-21）：{lam_text}。",
+              f"- 分級 nDCG@10；Recall@100、MAP 以 grade ≥ {settings['binary_threshold']} 為相關；MAP 為 {map_metric}。",
+              "- 未標註文件視為不相關（CONTRACTS §9-4）；各方法的 judged@10 不同，見上表。",
+              "- condensed-list 移除未標註文件後重算，本身會偏向未標註文件較多的系統；它與標準評估的差異"
+              "不能單獨歸因於標註池，只作對照。",
+              *[f"- {n}" for n in notes],
+              "- 由 `uv run python src/main.py rank-report results` 產生，勿手改。"]
+    return "\n".join(lines) + "\n"
 
 
 # ---------- T04-05 欄位消融 ----------
@@ -653,6 +840,11 @@ def add_arguments(parser) -> None:
     p.add_argument("--force", action="store_true", help="掃描 run 一律重跑（預設：已存在且參數一致則跳過）")
     p.add_argument("--out-dir", type=Path, default=None,
                    help="輸出目錄（預設 [rank_report] sensitivity_dir/k1_{model}：runs/、k1_sweep.csv、k1_sweep.md）")
+    p = sub.add_parser("results", help="T08-03：結果總表（4 個排序模型 + 3 個 QE run + 顯著性）")
+    p.add_argument("--fixture", action="store_true",
+                   help="在 fixture 上以正式引擎即時產生（須搭配 --out-dir，不覆寫正式結果）")
+    p.add_argument("--out-dir", type=Path, default=None,
+                   help="輸出目錄（預設 [eval] eval_dir/tables，並更新 [paths] results_report；指定時只寫這裡）")
     p = sub.add_parser("registry", help="T04-02：實驗登錄表（run meta + metrics.csv）")
     p.add_argument("--fixture", action="store_true", help="讀 fixture 的 run（須搭配 --out，不覆寫正式登錄表）")
     p.add_argument("--runs-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
@@ -672,6 +864,8 @@ def run(args) -> int:
         return _run_efficiency(cfg, args)
     if args.action == "k1-sweep":
         return _run_k1_sweep(cfg, args)
+    if args.action == "results":
+        return _run_results(cfg, args)
     return _run_models(cfg, args)
 
 
@@ -860,4 +1054,51 @@ def _run_models(cfg: Any, args) -> int:
     md_path.write_text(md, encoding="utf-8")
     print(md)
     print(f"已寫出 {csv_path}、{md_path}")
+    return 0
+
+
+def _run_results(cfg: Any, args) -> int:
+    """T08-03：結果總表（D-41）。"""
+    if args.fixture and args.out_dir is None:
+        print("rank-report results --fixture 必須以 --out-dir 指定輸出目錄（不覆寫正式結果）", file=sys.stderr)
+        return 2
+    settings = ev.eval_settings(cfg)
+    seed, depth = int(cfg.get("output", "seed")), int(cfg.get("output", "depth"))
+    try:
+        qe_names = qe_runs(cfg)
+        lambdas = {qe_method(n): qe_lambda(cfg, qe_method(n)) for n in qe_names}
+        if args.fixture:
+            results, qrels, notes = fixture_runs(cfg)
+            results.update(fixture_qe_runs(cfg))
+            baseline = "fixture__bm25__none__base"
+            qe_names = ["fixture__" + n.split("__", 1)[1] for n in qe_names]
+        else:
+            runs_dir = cfg.path("paths", "runs_dir")
+            names = [*model_runs(cfg), *qe_names]
+            paths = [runs_mod.run_path(runs_dir, n) for n in names]
+            results, _ = load_runs(paths, depth)
+            analyzer_ver = check_results_meta(cfg, paths, qe_names)
+            qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
+            baseline = f"{cfg.get('data', 'dataset')}__bm25__none__base"
+            notes = ["QE run 的 model 與 λ 已與 run meta 核對（D-41）。",
+                     f"7 個 run 的 `analyzer_ver` 皆為 {analyzer_ver}；LLM 擴展：model `{cfg.get('llm', 'model')}`、"
+                     f"prompt `{cfg.get('llm', 'prompt_ver')}`（只讀正式快取）。"]
+        models = [r for r in sort_runs(results) if r != baseline and r not in qe_names]
+        rows = model_table(results, qrels, baseline, settings, seed, families={"model": models, "qe": qe_names})
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report results：{exc}", file=sys.stderr)
+        return 2
+
+    out_dir = Path(args.out_dir) if args.out_dir else Path(settings["eval_dir"]) / "tables"
+    csv_path = write_table_csv(out_dir / "results.csv", rows, RESULTS_FIELDS)
+    md = format_results(rows, baseline=baseline, settings=settings, n_queries=len(qrels), lambdas=lambdas,
+                        notes=notes, provisional=not b_ties_follow_contract())
+    md_paths = [out_dir / "results.md"]
+    if args.out_dir is None:
+        md_paths.append(cfg.path("paths", "results_report"))
+    for p in md_paths:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"已寫出 {csv_path}、" + "、".join(str(p) for p in md_paths))
     return 0

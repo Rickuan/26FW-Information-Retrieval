@@ -340,6 +340,164 @@ class EfficiencyTest(unittest.TestCase):
             self.assertTrue((Path(tmp) / "tables" / "efficiency.md").is_file())
 
 
+QE_NAMES = ["wands__bm25__rocchio__lam06", "wands__bm25__rm3__lam05", "wands__bm25__llm_v1__lam05"]
+
+
+def _write_results_runs(cfg, runs_dir: Path, *, lam_override: dict | None = None, ver: str = "a2-test",
+                        llm_snapshot: dict | None = None) -> None:
+    """把 fixture 的 7 份結果以 wands 名稱寫進 runs_dir，附 meta（QE 的 extra 依 [qe] λ，可覆寫）。"""
+    results, _, _ = rx.fixture_runs(cfg)
+    qe_res = rx.fixture_qe_runs(cfg)
+    by_name = {n.replace("fixture__", "wands__", 1): r for n, r in {**results, **qe_res}.items()}
+    for name in [*rx.model_runs(cfg), *QE_NAMES]:
+        path = runs_mod.write_run(runs_mod.run_path(runs_dir, name), by_name[name], name, 1000)
+        extra = {"model": name.split("__")[1]}
+        snap = dict(cfg.data)
+        if name in QE_NAMES:
+            method = rx.qe_method(name)
+            extra.update(qe=method, **{"lambda": (lam_override or {}).get(method, rx.qe_lambda(cfg, method))})
+            if method == "llm" and llm_snapshot is not None:
+                snap = {**snap, "llm": {**snap.get("llm", {}), **llm_snapshot}}
+        meta = runs_mod.build_meta(name, snap, 42, ver, inputs=[], root=cfg.root, extra=extra,
+                                   git={"commit": "0" * 40, "dirty": False})
+        runs_mod.write_meta(path, meta)
+
+
+class ResultsTest(unittest.TestCase):
+    """T08-03 結果總表（D-41）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = test_config()
+        cls.settings = ev.eval_settings(cls.cfg)
+        cls.results, cls.qrels, _ = rx.fixture_runs(cls.cfg)
+        cls.models = [r for r in rx.sort_runs(cls.results) if r != BASE]
+        cls.qe = list(rx.fixture_qe_runs(cls.cfg))
+        cls.all = {**cls.results, **rx.fixture_qe_runs(cls.cfg)}
+        cls.families = {"model": cls.models, "qe": cls.qe}
+        cls.rows = rx.model_table(cls.all, cls.qrels, BASE, cls.settings, 42, families=cls.families)
+
+    def test_qe_runs_from_config(self) -> None:
+        self.assertEqual(rx.qe_runs(self.cfg), QE_NAMES)
+        self.assertEqual(self.qe, ["fixture__" + n.split("__", 1)[1] for n in QE_NAMES])
+        self.assertEqual([rx.qe_lambda(self.cfg, m) for m in ("rocchio", "rm3", "llm")], [0.6, 0.5, 0.5])
+
+    def test_qe_runs_invalid(self) -> None:
+        bad = [QE_NAMES[:2], [*QE_NAMES, "wands__bm25__rm3__lam07"], [QE_NAMES[0], QE_NAMES[0], QE_NAMES[2]],
+               [QE_NAMES[0].replace("__bm25__", "__bm25f_a__"), *QE_NAMES[1:]],
+               ["wands__bm25__none__base", *QE_NAMES[1:]], ["bad", *QE_NAMES[1:]]]
+        for names in bad:
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                rx.qe_runs(_with(test_config(), rank_report={"qe_runs": names}))
+
+    def test_two_families_each_m3(self) -> None:
+        real = ev.significance_test
+        with mock.patch.object(rx.ev, "significance_test", side_effect=real) as spy:
+            rx.model_table(self.all, self.qrels, BASE, self.settings, 42, families=self.families)
+        self.assertEqual(spy.call_count, 6)  # 3 個指標 × 2 個 family
+        self.assertEqual(sorted(sorted(c.args[1]) for c in spy.call_args_list),
+                         sorted([sorted(self.models)] * 3 + [sorted(self.qe)] * 3))
+
+    def test_model_rows_equal_models_table(self) -> None:
+        """排序模型 family 與 baseline 的列和 `rank-report models` 完全相同（D-41：報告數字不互相矛盾）。"""
+        ref = rx.model_table(self.results, self.qrels, BASE, self.settings, 42)
+        got = [r for r in self.rows if r["family"] in ("baseline", "model")]
+        self.assertEqual([{k: v for k, v in r.items() if k != "family"} for r in got],
+                         [{k: v for k, v in r.items() if k != "family"} for r in ref])
+
+    def test_row_order_and_family(self) -> None:
+        names = list(dict.fromkeys(r["run_name"] for r in self.rows))
+        self.assertEqual(names, [BASE, *self.models, *self.qe])
+        fam = {r["run_name"]: r["family"] for r in self.rows}
+        self.assertEqual(fam[BASE], "baseline")
+        self.assertEqual({fam[n] for n in self.qe}, {"qe"})
+
+    def test_families_must_partition(self) -> None:
+        bad = [{"model": self.models, "qe": self.qe[:2]}, {"model": self.models, "qe": [*self.qe, self.models[0]]},
+               {"model": [BASE, *self.models], "qe": self.qe}]
+        for fam in bad:
+            with self.subTest(fam=fam), self.assertRaises(ValueError):
+                rx.model_table(self.all, self.qrels, BASE, self.settings, 42, families=fam)
+
+    def test_csv_and_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = rx.write_table_csv(Path(tmp) / "results.csv", self.rows, rx.RESULTS_FIELDS)
+            with path.open(encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh))
+        self.assertEqual(list(rows[0]), list(rx.RESULTS_FIELDS))
+        self.assertEqual({r["family"] for r in rows}, {"baseline", "model", "qe"})
+        md = rx.format_results(self.rows, baseline=BASE, settings=self.settings, n_queries=len(self.qrels),
+                               lambdas={"rocchio": 0.6, "rm3": 0.5, "llm": 0.5})
+        for text in ("**排序模型**", "**QE（bm25 + λ）**", "rocchio（λ = 0.6）", "condensed nDCG@10", "m = 3、3"):
+            self.assertIn(text, md)
+        self.assertLess(md.index("**排序模型**"), md.index("**QE（bm25 + λ）**"))
+
+    def test_meta_checks(self) -> None:
+        cases = [({}, None, None), ({"lam_override": {"rm3": 0.7}}, None, "λ"),
+                 ({"llm_snapshot": {"model": "other-model"}}, None, "model")]
+        for kw, _, err in cases:
+            with self.subTest(kw=kw), tempfile.TemporaryDirectory() as tmp:
+                _write_results_runs(self.cfg, Path(tmp), **kw)
+                paths = [runs_mod.run_path(Path(tmp), n) for n in [*rx.model_runs(self.cfg), *QE_NAMES]]
+                if err is None:
+                    self.assertEqual(rx.check_results_meta(self.cfg, paths, QE_NAMES), "a2-test")
+                else:
+                    with self.assertRaisesRegex(ValueError, err):
+                        rx.check_results_meta(self.cfg, paths, QE_NAMES)
+        with tempfile.TemporaryDirectory() as tmp:  # analyzer_ver 不一致、缺 meta
+            _write_results_runs(self.cfg, Path(tmp))
+            paths = [runs_mod.run_path(Path(tmp), n) for n in [*rx.model_runs(self.cfg), *QE_NAMES]]
+            meta = runs_mod.read_meta(paths[-1])
+            runs_mod.write_meta(paths[-1], {**meta, "analyzer_ver": "a2-other"})
+            with self.assertRaisesRegex(ValueError, "analyzer_ver"):
+                rx.check_results_meta(self.cfg, paths, QE_NAMES)
+            runs_mod.meta_path(paths[0]).unlink()
+            with self.assertRaisesRegex(ValueError, "meta"):
+                rx.check_results_meta(self.cfg, paths, QE_NAMES)
+
+    def test_command_writes_csv_and_report_without_git(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            _write_results_runs(self.cfg, tmp / "runs")
+            report = tmp / "docs" / "results.md"
+            cfg = _with(self.cfg, paths={"runs_dir": str(tmp / "runs"), "results_report": str(report)},
+                        data={"processed_dir": "fixtures/processed"}, eval={"eval_dir": str(tmp / "eval")})
+            args = argparse.Namespace(action="results", fixture=False, out_dir=None)
+            with mock.patch("qe_ir.config.load_config", return_value=cfg), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            md = (tmp / "eval" / "tables" / "results.md").read_text(encoding="utf-8")
+            self.assertEqual(report.read_text(encoding="utf-8"), md)
+            with (tmp / "eval" / "tables" / "results.csv").open(encoding="utf-8") as fh:
+                names = {r["run_name"] for r in csv.DictReader(fh)}
+        self.assertEqual(names, {*rx.model_runs(self.cfg), *QE_NAMES})
+        self.assertNotIn("0" * 7, md)  # 不寫 git hash（meta 中的 commit 為全 0）
+        self.assertNotIn("git", md)
+        self.assertIn("a2-test", md)
+
+    def test_command_bad_lambda_and_fixture_out_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            _write_results_runs(self.cfg, tmp / "runs", lam_override={"llm": 0.3})
+            cfg = _with(self.cfg, paths={"runs_dir": str(tmp / "runs"), "results_report": str(tmp / "r.md")},
+                        data={"processed_dir": "fixtures/processed"}, eval={"eval_dir": str(tmp / "eval")})
+            err = io.StringIO()
+            with mock.patch("qe_ir.config.load_config", return_value=cfg), contextlib.redirect_stderr(err):
+                self.assertEqual(rx.run(argparse.Namespace(action="results", fixture=False, out_dir=None)), 2)
+            self.assertIn("lambda_llm", err.getvalue())
+            self.assertFalse((tmp / "r.md").exists())
+        with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rx.run(argparse.Namespace(action="results", fixture=True, out_dir=None)), 2)
+
+    def test_fixture_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(action="results", fixture=True, out_dir=Path(tmp))
+            with mock.patch("qe_ir.config.load_config", return_value=test_config()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rx.run(args), 0)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["results.csv", "results.md"])
+
+
 class InputTest(unittest.TestCase):
     def test_model_runs_ignores_experiment_grid(self) -> None:
         """主表 run 來自 `[rank_report] model_runs`：config 的 [[experiments]] 有消融項目時仍只有四個。"""
