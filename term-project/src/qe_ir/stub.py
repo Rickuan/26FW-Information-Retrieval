@@ -87,6 +87,12 @@ class StubEngine:
     def docids(self) -> list[str]:
         return sorted(self.docs)
 
+    def doc(self, docid: str) -> dict[str, str]:
+        """商品的原始欄位（僅供顯示，API.md `doc`）。"""
+        if docid not in self.docs:
+            raise KeyError(f"未知的 docid：{docid}")
+        return api.doc_fields({"id": docid, **self.docs[docid]})
+
     # ----- 文件與集合統計（CONTRACTS §5 doc_vector、collection_stats） -----
 
     def doc_vector(self, docid: str, field: str = "contents") -> dict[str, int]:

@@ -253,6 +253,36 @@ class ExplainTest(unittest.TestCase):
             self.engine.explain({"red": -1.0}, "3", "bm25")
 
 
+class DocCorpusTest(unittest.TestCase):
+    """`doc()` 讀索引 meta 記錄的 corpus：corpus 改過或沒有紀錄時 raise RuntimeError（API.md `doc`）。"""
+
+    def test_corpus_changed_after_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus.jsonl"
+            corpus.write_bytes(FIXTURE_CORPUS.read_bytes())
+            engine = api.open_engine("index", corpus_path=corpus, cfg=test_config())
+            with corpus.open("a", encoding="utf-8") as fh:
+                fh.write("\n")
+            with self.assertRaises(RuntimeError):
+                engine.doc("3")
+
+    def test_corpus_loaded_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus.jsonl"
+            corpus.write_bytes(FIXTURE_CORPUS.read_bytes())
+            engine = api.open_engine("index", corpus_path=corpus, cfg=test_config())
+            name = engine.doc("3")["name"]
+            corpus.unlink()
+            self.assertEqual(engine.doc("3")["name"], name)
+
+    def test_index_without_corpus_meta(self) -> None:
+        cfg = test_config()
+        index = Index.build(load_corpus(), api.analyze, api.analyzer_ver())
+        engine = RankEngine(index, cfg.get("rank", "k1"), cfg.get("rank", "b"), cfg.get("rank", "field_weights"))
+        with self.assertRaises(RuntimeError):
+            engine.doc("3")
+
+
 class RankContractTest(EngineContract, unittest.TestCase):
     """CONTRACTS §5 契約測試：正式引擎通過全部項目（T02-05 起沒有任何 skip）。"""
 

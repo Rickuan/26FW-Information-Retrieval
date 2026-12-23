@@ -22,21 +22,12 @@
 | D-13 | BM25F 兩種變體的定義；idf；VSM 權重方案 | 依 [CONTRACTS §6](CONTRACTS.md#6-排序模型定義)，b_f = b；BM25 類 idf = ln(1 + (N − df + 0.5)/(df + 0.5))，df 與 N 取自 contents；VSM 為文件端 ltc、query 端乘 idf（見決策紀錄 2026-12-11） | ✅ | T00-03、T02-03、T02-04 |
 | D-14 | Pyserini／Java 的用途與安裝 | 只用於 BM25 驗證與選配的 RM3 交叉驗證；JDK 21，由成員 A 在本機安裝；Pyserini 只在本機安裝（verify 分組），安裝困難時改為直接呼叫 Anserini jar | ✅ | T02-06 |
 | D-15 | Pyserini 比對的門檻 | WANDS 480 query 平均：top-10／top-100 重疊率 ≥ 0.90、Kendall τ ≥ 0.80、\|ΔnDCG@10\| ≤ 0.01；同分文件先以相同規則排序；未達門檻時停下調查並回報，不自動判定失敗（決策紀錄 2026-12-15） | ✅ | T02-06、T02-07 |
-<<<<<<< HEAD
-| D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分、固定 seed | ⏳ | T04-06 |
+| D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分；seed 取 `[output] seed`（42）；query 366 照常分配 | ✅ | T04-06 |
 | D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | Google AI Studio（Gemini API Free Tier）透過 `openai` SDK（`llm` 選配分組）呼叫 OpenAI-compatible 端點；`temperature = 0`、`max_budget_usd = 0.0`；API key 走環境變數（`config.local.toml` `[llm] api_key_env`） | ✅ | T05-01、T05-02 |
 | D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文 + 結構化 JSON（`keywords` 8～12 詞、`pseudo_doc` 1～2 句）+ 1-shot 跨品類自編電商例子（非家具）；嚴禁使用任何 WANDS 480 query 或 qrels | ✅ | T05-02 |
 | D-19 | λ_llm 預設值 | `lambda_llm = 0.5`、`llm_keywords_weight = 0.6`（`keywords` / `pseudo_doc` 各自 `analyze()` 一次並正規化後按 `0.6 / 0.4` 混合） | ✅ | T05-04、T05-07、T05-09 |
 | D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | `fb_docs = 10`、`fb_terms = 20`、`lambda_rocchio = 0.6`、`gamma = 0.0`、`feedback_model = "bm25"`；文件向量權重採 `tf · idf` | ✅ | T05-05 |
 | D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | `fb_docs = 10`、`fb_terms = 20`、`lambda_rm3 = 0.5`、`feedback_model = "bm25"`；`P(d\|q)` 以 feedback BM25 分數線性正規化、`P(w\|d)` 採 MLE | ✅ | T05-06 |
-=======
-| D-16 | 5-fold CV 的 fold 切分方式與 seed | 隨機切分；seed 取 `[output] seed`（42）；query 366 照常分配 | ✅ | T04-06 |
-| D-17 | LLM 供應商、模型、API key 提供方式、預算上限、temperature | 小型快速模型、低溫度；上限由 B 決定 | ⏳ | T05-01、T05-02 |
-| D-18 | Prompt 語言與輸出格式；few-shot 來源 | 英文；不得使用任何 test query（即全部 480 個 query） | ⏳ | T05-02 |
-| D-19 | λ_llm 預設值 | — | ⏳ | T05-04、T05-07、T05-09 |
-| D-20 | Rocchio 參數（回饋文件數、擴展詞數、λ_rocchio 等） | — | ⏳ | T05-05 |
-| D-21 | RM3 參數（fb_docs、fb_terms、λ_rm3） | — | ⏳ | T05-06 |
->>>>>>> origin/main
 | D-22 | QE 是否疊在 BM25F 上 | 由 A、B 共同決定是否做；若做，由 B 執行 | ⏳ | T05-12 |
 | D-23 | 分級映射與二元門檻；qrels 去重；無相關文件的 query | 預設值，可在 config 修改：映射見 [CONTRACTS §10](CONTRACTS.md#10-評估協議)；去重取最高 grade；query 366 照實保留（決策紀錄 2026-12-15） | ✅（預設值） | T06-01、T01-03、T01-04、T06-02 |
 | D-24 | 指標集合與 MAP 截斷深度 | nDCG@10、Recall@100、MAP、judged@10；`map_depth = 1000`（與 run 深度一致） | ✅ | T06-02 |
@@ -44,7 +35,7 @@
 | D-26 | 顯著性檢定方法、α、多重比較校正 | `sig_test = "ttest"`（支援 `"fisher"`）、`alpha = 0.05`、`mtc_method = "holm"`（支援 `"none"`） | ✅ | T06-03 |
 | D-27 | 贏/輸/平門檻 ε | `win_tie_epsilon = 0.01`（`\|Δ nDCG@10\| < ε` 視為平） | ✅ | T07-01 |
 | D-28 | Demo 是否即時呼叫 LLM | 允許，僅限 demo（[CONTRACTS §9](CONTRACTS.md#9-技術注意事項) 第 7 點） | ✅ | T03-01、T05-08 |
-| D-29 | Web demo 框架 | —（若框架需要模板，放 `src/templates/`） | ⏳ | T03-01 |
+| D-29 | Web demo 框架 | Streamlit（`web` 分組，並列入 `[tool.uv] default-groups`）；原生元件做多欄並排、展開看分數拆解、下拉選單；測試用 `streamlit.testing.v1.AppTest`；不需要 `src/templates/`（見決策紀錄 2026-12-22） | ✅ | T03-01 |
 | D-30 | CONTRACTS 與 API.md 的分工；run 檔深度 | 介面簽名與屬性名稱只寫在 [API.md](API.md)，CONTRACTS §5 只留原則；run 檔每個 query 最多 1000 筆、只輸出分數 > 0 的文件 | ✅ | — |
 | D-31 | T01 的輸出範圍 | `data stats` 只輸出 CSV，不畫圖、不加 matplotlib；不產生 `build_meta.json`，真實資料的數字寫進 `docs/reports/data_report.md` | ✅ | T01-04 |
 | D-32 | T02 新增依賴與分組 | numpy → core；pyserini → verify（只在本機安裝）；ranx → dev（CI 會安裝） | ✅ | T02-02、T02-06、T02-07 |
@@ -52,6 +43,8 @@
 | D-34 | BM25 baseline 健全性檢查（T02-07） | 通過，baseline 可作為 QE 實驗的比較基準（J1 的條件之一）；結論見決策紀錄 2026-12-15 | ✅ | T02-07、J1 |
 | D-35 | T04 排序實驗的呈現方式 | 主表檢定 nDCG@10、Recall@100、MAP（各一個 Holm family），judged@10 不檢定；condensed-list 只作表下對照列；表格產物登記於 [CONTRACTS §2](CONTRACTS.md#2-資料契約)；`docs/reports/experiments.md` 進版控（見決策紀錄 2026-12-19） | ✅ | T04-01、T04-02、T04-08 |
 | D-36 | 評估時的同分排序 | 全系統只用一套同分規則 `api.sort_key`：交給 ranx 前一律先依它排序；修正後重算 D-15、D-34 與所有指標（見決策紀錄 2026-12-19） | ✅ A 端（`verify.py`）與 B 端（`evaluate.py`）皆已修正 | T04-01、T06-02 |
+| D-37 | API.md 新增 `engine.doc(docid)` | 回傳商品在 corpus.jsonl 的原始欄位（`id` 與五個欄位，不含 `contents`），僅供顯示；未知 docid → `KeyError`；正式引擎第一次呼叫時讀入索引 meta 記錄的 corpus 並比對 sha256，不符 → `RuntimeError`；CONTRACTS §5-1 不改（見決策紀錄 2026-12-22） | ✅ | T03-01 |
+| D-38 | 加分項範圍調整 | 放棄 T04-06、T04-07、T03-06、T04 計畫的檢查 7 與完整 RQ3 分析（RQ3 改在報告中精簡處理）；T04-08 只做 bm25f_a 的 k1 一維掃描（見決策紀錄 2026-12-23） | ✅ | T04-06、T04-07、T04-08、T03-06 |
 
 ## 決策紀錄
 
@@ -107,3 +100,7 @@
 | 2026-12-19 | D-19 | `lambda_llm = 0.5`（`final = 0.5·orig + 0.5·expansion`），`llm_keywords_weight = 0.6`（`keywords` / `pseudo_doc` 分別 `analyze()` 一次並各自正規化後按 `0.6 / 0.4` 混合，缺一欄則用另一欄 100%） | 主表固定值，避免調參；`λ` 敏感度放 `T05-09`，組成消融放 `T05-13` |
 | 2026-12-19 | D-20 | Rocchio：`fb_docs = 10`、`fb_terms = 20`、`lambda_rocchio = 0.6`、`gamma = 0.0`、`feedback_model = "bm25"`；文件向量權重採 TF-IDF（`tf · idf`，`idf` 取自 `collection_stats`）；負權重截為 0 後取 top-20 再正規化 | 標準正向 PRF 設定、主表固定值；敏感度放 `T05-11` |
 | 2026-12-19 | D-21 | RM3：`fb_docs = 10`、`fb_terms = 20`、`lambda_rm3 = 0.5`、`feedback_model = "bm25"`；`P(d\|q)` 以 feedback 文件 BM25 分數線性正規化、`P(w\|d)` 採 MLE（`tf / len(d)`），加權求和得 RM1 後取 top-20 再正規化；原 query 混合交給 composer `lambda_rm3` | 課本預設且符合 CONTRACTS §3「不存最終 query」原則；敏感度放 `T05-10` |
+| 2026-12-22 | D-29 | Web demo 採 Streamlit：原生元件做多欄並排（欄位清單由 `[demo] columns` 設定，預設三欄：BM25／BM25F-b〔第一欄內切換〕、Rocchio、LLM；見同日 D-29 補充）、展開看分數拆解、下拉選單；即時 LLM 失敗或逾時只影響該欄、顯示錯誤、不寫入任何快取；測試用 `streamlit.testing.v1.AppTest`（1.69.0 仍提供）；依賴放 `web` 分組並列入 `[tool.uv] default-groups`，CI 的 `uv sync --locked` 一併安裝。顯示用商品原文改由 API 新增 `engine.doc(docid)` 提供（D-37），CONTRACTS §5-1 不改 | 原生元件即可完成所需版面，程式量最少；以送出表單＋`session_state` 避免每次互動重跑查詢與重複呼叫 LLM；`AppTest` 讓 demo 可用 unittest 驗證 |
+| 2026-12-22 | D-29 | （補充）Demo 版面與 T03 範圍：(1) 預設三欄，第一欄以欄內下拉選單切換 BM25／BM25F-b（預設 BM25），Rocchio、LLM 欄固定以 bm25 計分、不隨第一欄切換；`[demo] columns` 的元素可為方法清單（同欄切換，只能放排序模型）；(2) BM25F 欄用 b 變體；(3) T03-02（WANDS query 下拉選單 + 標註 + 各欄 nDCG@10）併入必做 T03-01；(4) T03-05（BM25F 欄或切換）由欄位清單涵蓋，不另做；(5) T03-06（查詢延遲顯示）暫緩。TASKS_A、OVERVIEW 加分表同步標註（#11 以刪除線保留編號） | (1) 依回饋由四欄改為三欄；送出時所有方法都計算，欄內切換只換顯示，跨欄名次與 nDCG 依目前顯示的欄；(2) 主表 nDCG@10 b 0.7569 高於 a 0.7389，改 a 只需改 `columns`；(3) 標註與 nDCG 是 demo 說明 QE 效果的主要依據，nDCG 用 B 的評估工具，數字與報告一致；(4) 必做欄已含 BM25F，切換功能沒有額外價值；(5) 簡報時間有限（10 分鐘），延遲顯示的展示價值低；查詢效能已由 T04-04 的效率量測呈現（細節見 plans/T03-demo.md §1、§8） |
+| 2026-12-22 | D-37 | API.md 新增 `engine.doc(docid)`（T03 第 1 步先改 API.md 與契約測試 `EngineContract`）：回傳原始欄位、僅供顯示；stub 直接回傳建構時讀入的 corpus；正式引擎延遲載入索引 meta 記錄的 corpus（比對 sha256 與 docid 集合，不符 → `RuntimeError`），不改索引格式、不需重建 | demo 需要顯示商品原文，而系統原則規定只能透過 API 存取資料；同一個介面也可供案例分析使用 |
+| 2026-12-23 | D-38 | 加分項範圍調整：(1) **放棄** T04-06（5-fold CV）、T04-07（stemming 消融）、T03-06（查詢延遲顯示；取代 2026-12-22 D-29 補充的「暫緩」）、T04 計畫的檢查 7（未標註文件人工抽查）與第 2 階段的完整 RQ3 分析（`rank-report rq3`）；RQ3 改為之後在報告中以精簡方式處理（逐 query 比較加少數 `explain()` 案例），不另開工項；(2) T04-08 縮小為只做 bm25f_a 的 k1 一維掃描（b 與欄位權重固定，標「敏感度分析」、不改主表），維持加分項。OVERVIEW 加分表保留編號、以刪除線標示放棄 | 簡報只有 10 分鐘、期末報告時間有限，這些項目工作量大或對結論的貢獻低；T04-08 的 k1 掃描用來檢驗 BM25F-a 不如 BM25F-b 是否因為 k1 未針對它調整 |

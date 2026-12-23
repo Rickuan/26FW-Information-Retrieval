@@ -1,7 +1,7 @@
 # 引擎介面（API）
 
 > 給成員 B：Rocchio、RM3、LLM 後處理、composer、評估與分析只透過本文件的介面存取索引與文字處理（CONTRACTS §5）。規格以 [CONTRACTS](CONTRACTS.md) 為準；本文件說明怎麼呼叫。
-> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。兩者實作本文件的全部介面（四個 model、`explain`），通過同一組契約測試（`qe_ir.testing.EngineContract`），fixture 上分數一致（誤差 ≤ 1e-6）；換引擎時呼叫端不用改。
+> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。兩者實作本文件的全部介面（四個 model、`explain`、`doc`），通過同一組契約測試（`qe_ir.testing.EngineContract`），fixture 上分數一致（誤差 ≤ 1e-6）；換引擎時呼叫端不用改。
 
 ## 快速開始
 
@@ -24,6 +24,7 @@ engine.doc_vector("3", "name")              # {'red': 1, 'velvet': 1, 'sofa': 1}
 st = engine.collection_stats()              # contents 欄位的 N、df、cf、總詞數、平均長度
 st.num_docs, st.df["sofa"], st.lm("sofa")   # (10, 4, 0.05479...)
 engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的分數拆解
+engine.doc("3")["name"]                     # 'red velvet sofa'（原始欄位，僅供顯示）
 ```
 
 ## 介面一覽
@@ -38,6 +39,7 @@ engine.explain({"red": 1.0}, "3", "bm25f_b").items   # 每個 (詞, 欄位) 的�
 | 集合統計 | `engine.collection_stats(field="contents")` | `collection_stats` |
 | 分數拆解 | `engine.explain(query, docid, model)` | `explain` |
 | 全部 docid | `engine.docids()` | — |
+| 商品原始欄位（僅供顯示） | `engine.doc(docid)` | — |
 | 引擎的 analyzer 版本 | `engine.analyzer_ver` | — |
 
 常數（`qe_ir.api`）：`MODELS = ("vsm", "bm25", "bm25f_a", "bm25f_b")`；`FIELDS = ("name", "class", "category", "description", "features")`；`ALL_FIELDS = FIELDS + ("contents",)`；`SCORE_DECIMALS = 6`。
@@ -107,6 +109,21 @@ engine.search({"pillow": 1.0}, "bm25")
 文件某個欄位的 term → tf，詞來自 `analyze(欄位文字)`。`field` 為 `ALL_FIELDS` 之一；`contents` 的向量等於五個欄位向量相加。
 
 **錯誤**：未知 docid → `KeyError`；未知欄位 → `ValueError`。
+
+## `engine.doc(docid) -> dict[str, str]`
+
+商品在 corpus.jsonl（CONTRACTS §2）的原始欄位，**僅供顯示**（Web demo 的商品卡片）：`{"id", "name", "class", "category", "description", "features"}`，值為未經 `analyze()` 的原文，缺值為空字串；不含 `contents`。計分、統計與擴展詞一律走 `search`、`doc_vector`、`collection_stats`，不要拿 `doc()` 的文字自己算（CONTRACTS §5-1）。
+
+- 每次呼叫回傳新的 dict，修改它不影響引擎。
+- stub：直接回傳建構時讀入的 corpus 紀錄。
+- 正式引擎：第一次呼叫時讀入索引 meta 記錄的 corpus（`meta.corpus.path`），並比對 `meta.corpus.sha256`（WANDS 約 0.5 s，之後查表）；在記憶體中建的索引用建索引時的 corpus。
+
+**錯誤**：未知 docid → `KeyError`。正式引擎另有：索引沒有記錄 corpus、corpus 檔不存在，或 sha256 與建索引時不同 → `RuntimeError`（corpus 改過，請重新執行 `index build`）。
+
+```python
+engine.doc("3")
+# {'id': '3', 'name': 'red velvet sofa', 'class': 'Sofas|Sectionals', 'category': 'Furniture / Living Room Furniture / Sofas', ...}
+```
 
 ## `engine.collection_stats(field="contents") -> CollectionStats`
 
