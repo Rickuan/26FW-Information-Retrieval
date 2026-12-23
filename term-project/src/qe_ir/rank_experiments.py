@@ -25,7 +25,14 @@ query 延遲（p50／p95），寫出 `efficiency.csv`（`item,value,unit`，CONT
 `tables/efficiency.md`。索引在記憶體中重建並存到暫存目錄，不動正式索引；延遲為暖機後重複數輪的逐 query 時間
 （含 `analyze()` 斷詞）。只在同一台機器上比較（D-06）。
 
-T04-06～T04-08 暫緩。
+T04-01 的 run 清單由 `[rank_report] model_runs` 明確指定（四個排序模型各一個），不從 `[[experiments]]` 推斷。
+
+T04-08（D-38）：`rank-report k1-sweep` 對 `[rank_report] k1_sweep_model`（bm25f_a）做 k1 一維掃描（**敏感度分析，
+不改主表**；b 與欄位權重固定）。掃描 run 由網格執行器 `runs.run_grid(experiments=...)` 產生，放
+`[rank_report] sensitivity_dir`（不放 runs_dir、不進 `[[experiments]]`，主表與 B 的 `eval` 都不會掃到）；指標與
+檢定一律呼叫 B 的工具。報告寫到 `[paths] k1_sweep_report`。
+
+T04-06、T04-07 放棄（D-38）。
 """
 
 from __future__ import annotations
@@ -40,7 +47,7 @@ from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import runs as runs_mod
 
-HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）"
+HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）／k1-sweep（T04-08 k1 敏感度）"
 
 Ranked = list[tuple[str, float]]
 TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
@@ -200,13 +207,21 @@ def format_markdown(rows: Sequence[Mapping[str, Any]], *, baseline: str, setting
 
 # ---------- 輸入 ----------
 
-def experiment_runs(cfg: Any) -> list[str]:
-    """`[[experiments]]` 中 `qe = "none"` 且 model 為四個排序模型之一的 run 名稱（依設定順序）。"""
-    out = []
-    for e in cfg.data.get("experiments") or []:
-        if e.get("qe") == "none" and e.get("model") in api.MODELS:
-            out.append(str(e["run_name"]))
-    return out
+def model_runs(cfg: Any) -> list[str]:
+    """T04-01 主表的 run：`[rank_report] model_runs`，四個排序模型各一個（依設定順序）。
+
+    不從 `[[experiments]]` 推斷：消融（T04-05）等敏感度 run 也是 `qe = "none"`，推斷會混入主表並改變 Holm family。
+    清單不合規（名稱不符 CONTRACTS §4、qe ≠ none、model 缺漏或重複）→ ValueError。
+    """
+    names = [str(n) for n in cfg.get("rank_report", "model_runs")]
+    for n in names:
+        runs_mod.check_run_name(n)
+    models = [n.split("__")[1] for n in names]
+    if any(n.split("__")[2] != "none" for n in names):
+        raise ValueError(f"[rank_report] model_runs 只能放不加 QE 的 run：{names}")
+    if sorted(models) != sorted(api.MODELS):
+        raise ValueError(f"[rank_report] model_runs 必須是 {api.MODELS} 各一個 run，目前為 {models}")
+    return names
 
 
 def load_runs(paths: Sequence[Path], depth: int) -> tuple[dict[str, dict[str, Ranked]], list[str]]:
@@ -361,6 +376,137 @@ def fixture_ablation(cfg: Any) -> tuple[dict[str, dict[str, dict[str, Ranked]]],
     return results, full, exps, ev.load_qrels_dict(fx / "qrels.tsv")
 
 
+# ---------- T04-08 k1 敏感度 ----------
+
+SWEEP_FIELDS = ("k1", "run_name")
+
+
+def k1_sweep_settings(cfg: Any) -> tuple[str, str, list[float]]:
+    """`[rank_report]` 的 (掃描 model, 對照 model, 由小到大的 k1 清單)；不合規 → ValueError。"""
+    model = str(cfg.get("rank_report", "k1_sweep_model"))
+    ref = str(cfg.get("rank_report", "k1_sweep_reference"))
+    k1s = [float(k) for k in cfg.get("rank_report", "k1_sweep")]
+    if model not in api.MODELS or model == "vsm":
+        raise ValueError(f"k1_sweep_model 必須是使用 k1 的模型（bm25、bm25f_a、bm25f_b），目前為 {model!r}")
+    if ref not in api.MODELS or ref == model:
+        raise ValueError(f"k1_sweep_reference 必須是 {api.MODELS} 之一且不同於 k1_sweep_model，目前為 {ref!r}")
+    if not k1s or any(k <= 0 for k in k1s) or len(set(k1s)) != len(k1s):
+        raise ValueError(f"k1_sweep 必須是不重複的正數清單，目前為 {k1s}")
+    return model, ref, sorted(k1s)
+
+
+def k1_sweep_experiments(cfg: Any, dataset: str) -> list[dict[str, Any]]:
+    """掃描清單（`[[experiments]]` 項目的形式，交給 `runs.run_grid(experiments=...)`）；不寫入 config。
+
+    run 名稱 = 主表名稱 + `-k{k1}`（例 `wands__bm25f_a__none__w32211-k2.5`）。
+    """
+    model, _, k1s = k1_sweep_settings(cfg)
+    base = f"{dataset}__{model}__none__{runs_mod.default_variant(model, cfg.get('rank', 'field_weights'))}"
+    return [{"run_name": f"{base}-k{k:g}", "model": model, "qe": "none", "k1": k} for k in k1s]
+
+
+def k1_sweep_table(sweep: Mapping[float, Mapping[str, Ranked]], refs: Mapping[str, Mapping[str, Ranked]],
+                   qrels: Mapping[str, Mapping[str, int]], settings: Mapping[str, Any]
+                   ) -> tuple[dict[float, dict[str, float]], dict[str, dict[str, float]],
+                              dict[float, dict[str, dict[str, float]]], dict[str, dict[str, dict[str, float]]]]:
+    """以 B 的 `evaluate_run()`／`evaluate_condensed()` 計算 (各 k1 平均, 各對照 model 平均, 各 k1 逐 query, 對照逐 query)。
+
+    `refs` 為 model → 固定參數（主表）結果。
+    """
+    kw = {"binary_threshold": int(settings["binary_threshold"]), "map_depth": int(settings["map_depth"])}
+
+    def one(res: Mapping[str, Ranked]) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
+        m, pq = ev.evaluate_run(res, qrels, **kw)
+        cm, _ = ev.evaluate_condensed(res, qrels, **kw)
+        return {**m, CONDENSED: cm["ndcg@10"]}, pq
+
+    means, per_q, ref_means, ref_pq = {}, {}, {}, {}
+    for k, res in sweep.items():
+        means[k], per_q[k] = one(res)
+    for model, res in refs.items():
+        ref_means[model], ref_pq[model] = one(res)
+    return means, ref_means, per_q, ref_pq
+
+
+def best_k1_tests(means: Mapping[float, Mapping[str, float]], per_q: Mapping[float, Mapping[str, Mapping[str, float]]],
+                  ref_mean: Mapping[str, float], ref_pq: Mapping[str, Mapping[str, float]],
+                  settings: Mapping[str, Any], seed: int) -> list[dict[str, Any]]:
+    """三個檢定指標各自的最佳 k1（同分取較小的 k1）與對照 model 的配對檢定（**單一比較，不校正**）。"""
+    out = []
+    for short in TESTED_METRICS:
+        metric = f"map@{int(settings['map_depth'])}" if short == "map" else short
+        k = max(sorted(means), key=lambda x: (means[x][metric], -x))
+        (t,) = ev.significance_test(ref_pq[metric], {"best": per_q[k][metric]}, method=str(settings["sig_test"]),
+                                    mtc_method=str(settings["mtc_method"]), alpha=float(settings["alpha"]), seed=seed)
+        out.append({"metric": metric, "k1": k, "value": means[k][metric], "ref": ref_mean[metric],
+                    "delta": means[k][metric] - ref_mean[metric], "raw_p": t["raw_p"]})
+    return out
+
+
+def write_k1_sweep_csv(path: Path, means: Mapping[float, Mapping[str, float]], names: Mapping[float, str],
+                       metrics: Sequence[str]) -> Path:
+    """`k1,run_name,{指標…}`；數值 6 位小數。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow([*SWEEP_FIELDS, *metrics])
+        for k in sorted(means):
+            w.writerow([f"{k:g}", names[k], *(f"{means[k][m]:.6f}" for m in metrics)])
+    return path
+
+
+def format_k1_sweep(means: Mapping[float, Mapping[str, float]], ref_means: Mapping[str, Mapping[str, float]],
+                    tests: Sequence[Mapping[str, Any]], *, model: str, ref: str, ref_names: Mapping[str, str],
+                    fixed_k1: float, fixed_b: float, settings: Mapping[str, Any], n_queries: int, anchor_ok: bool | None,
+                    notes: Sequence[str] = ()) -> str:
+    """T04-08 報告 Markdown：掃描表（含與對照 model 的差）、固定參數對照、最佳 k1 比較與解讀限制。"""
+    mm = f"map@{int(settings['map_depth'])}"
+    cols = [("nDCG@10", "ndcg@10"), ("Recall@100", "recall@100"), ("MAP", mm), ("judged@10", "judged@10")]
+    best = {m: max(sorted(means), key=lambda x: (means[x][m], -x)) for _, m in cols}
+    r = ref_means[ref]
+    head = ["k1"] + [h for label, _ in cols for h in (label, f"Δ vs {ref}")] + ["condensed nDCG@10"]
+    lines = [f"# {model} 的 k1 敏感度分析（T04-08）", "",
+             f"> **敏感度分析，不改變主表**（CONTRACTS §6 固定 k1 = {fixed_k1:g}、b = {fixed_b:g}）。只改 {model} 的 k1；"
+             f"b 與欄位權重固定。Δ 為與固定參數 {ref}（主表 run）的差；粗體為各指標最佳值。", "",
+             "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for k in sorted(means):
+        cells = [f"{k:g}" + ("（主表）" if k == fixed_k1 else "")]
+        for _, m in cols:
+            v = f"{means[k][m]:.4f}"
+            cells += [f"**{v}**" if best[m] == k else v, f"{means[k][m] - r[m]:+.4f}"]
+        cells.append(f"{means[k][CONDENSED]:.4f}")
+        lines.append("| " + " | ".join(cells) + " |")
+    lines += ["", "固定參數（主表 run）對照：", "",
+              "| model | run | nDCG@10 | Recall@100 | MAP | judged@10 | condensed nDCG@10 |", "|---|---|---|---|---|---|---|"]
+    for m in sort_runs(ref_names.values()):
+        model_m = m.split("__")[1]
+        v = ref_means[model_m]
+        lines.append(f"| {model_m} | `{m}` | " + " | ".join(f"{v[x]:.4f}" for _, x in cols) + f" | {v[CONDENSED]:.4f} |")
+    lines += ["", f"## 最佳 k1 的 {model} 與固定參數 {ref} 比較", "",
+              f"| 指標 | 最佳 k1 | {model} | {ref} | Δ | raw p |", "|---|---|---|---|---|---|"]
+    label = {m: lab for lab, m in cols}
+    for t in tests:
+        lines.append(f"| {label[t['metric']]} | {t['k1']:g} | {t['value']:.4f} | {t['ref']:.4f} | "
+                     f"{t['delta']:+.4f} | {t['raw_p']:.3g} |")
+    lines += ["", f"{model} 首次不低於 {ref} 的 k1："]
+    for lab, m in cols:
+        ks = [k for k in sorted(means) if means[k][m] >= r[m]]
+        lines.append(f"- {lab}：" + (f"k1 = {ks[0]:g}" if ks else "掃描範圍內未追上"))
+    lines += ["", "## 解讀限制", "",
+              f"1. **最佳 k1 是用全部 {n_queries} 個測試 query 的 qrels 選出**（沒有保留的驗證集），"
+              "「最佳 k1」的結果偏樂觀，只能當作敏感度證據，不能當作調好參數的模型與主表比較。",
+              f"2. **p 值為單一比較、未做多重比較校正**：每個指標只比較最佳 k1 與 {ref} 一次"
+              f"（{settings['sig_test']}，配對），且最佳 k1 本身就是依同一份 qrels 選出。", "",
+              "## 附註", "",
+              f"- n = {n_queries} 個 query（沒有結果或沒有相關文件的 query 以 0 計入）。指標與檢定一律呼叫成員 B 的 `evaluate.py`。",
+              f"- 分級 nDCG@10；Recall@100、MAP 以 grade ≥ {settings['binary_threshold']} 為相關；MAP 為 {mm}。",
+              *([f"- 錨點：k1 = {fixed_k1:g} 的掃描 run 與主表 `{ref_names[model]}` 指標"
+                 + ("一致。" if anchor_ok else "**不一致**，請檢查。")] if anchor_ok is not None else []),
+              *[f"- {n}" for n in notes],
+              "- 由 `uv run python src/main.py rank-report k1-sweep` 產生，勿手改。"]
+    return "\n".join(lines) + "\n"
+
+
 # ---------- T04-04 效率 ----------
 
 def machine_info() -> dict[str, Any]:
@@ -491,7 +637,7 @@ def add_arguments(parser) -> None:
     p = sub.add_parser("models", help="T04-01：排序模型比較主表 + 顯著性 + judged@10")
     p.add_argument("--fixture", action="store_true", help="在 fixture 上以正式引擎即時產生四個 model 的結果")
     p.add_argument("--runs", nargs="+", type=Path, default=None,
-                   help="run 檔路徑（預設：[[experiments]] 中 qe = none 的項目）")
+                   help="run 檔路徑（預設：[rank_report] model_runs）")
     p.add_argument("--baseline", default=None, help="baseline run 名稱（預設 {dataset}__bm25__none__base）")
     p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
     p = sub.add_parser("ablation", help="T04-05：欄位消融表（敏感度分析）")
@@ -502,6 +648,11 @@ def add_arguments(parser) -> None:
     p.add_argument("--repeats", type=int, default=3, help="計時輪數（預設 3）")
     p.add_argument("--out-dir", type=Path, default=None,
                    help="輸出目錄（預設 [eval] eval_dir：efficiency.csv，tables/efficiency.md）")
+    p = sub.add_parser("k1-sweep", help="T04-08：k1 一維敏感度（[rank_report] k1_sweep；不改主表）")
+    p.add_argument("--fixture", action="store_true", help="在 fixture 上執行（須搭配 --out-dir，不覆寫正式結果）")
+    p.add_argument("--force", action="store_true", help="掃描 run 一律重跑（預設：已存在且參數一致則跳過）")
+    p.add_argument("--out-dir", type=Path, default=None,
+                   help="輸出目錄（預設 [rank_report] sensitivity_dir/k1_{model}：runs/、k1_sweep.csv、k1_sweep.md）")
     p = sub.add_parser("registry", help="T04-02：實驗登錄表（run meta + metrics.csv）")
     p.add_argument("--fixture", action="store_true", help="讀 fixture 的 run（須搭配 --out，不覆寫正式登錄表）")
     p.add_argument("--runs-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
@@ -519,6 +670,8 @@ def run(args) -> int:
         return _run_ablation(cfg, args)
     if args.action == "efficiency":
         return _run_efficiency(cfg, args)
+    if args.action == "k1-sweep":
+        return _run_k1_sweep(cfg, args)
     return _run_models(cfg, args)
 
 
@@ -556,6 +709,75 @@ def _run_ablation(cfg: Any, args) -> int:
     md_path.write_text(md, encoding="utf-8")
     print(md)
     print(f"已寫出 {csv_path}、{md_path}")
+    return 0
+
+
+def _rel(cfg: Any, p: Path) -> str:
+    p = Path(p).resolve()
+    return p.relative_to(cfg.root).as_posix() if p.is_relative_to(cfg.root) else p.as_posix()
+
+
+def _run_k1_sweep(cfg: Any, args) -> int:
+    """T04-08：以網格執行器（`runs.run_grid(experiments=...)`）產生掃描 run，再以 B 的工具評估。
+
+    掃描 run 放 `[rank_report] sensitivity_dir`，不放 runs_dir、不進 `[[experiments]]`：主表與 B 的 `eval` 都不會掃到。
+    """
+    if args.fixture and args.out_dir is None:
+        print("rank-report k1-sweep --fixture 必須以 --out-dir 指定輸出目錄（不覆寫正式結果）", file=sys.stderr)
+        return 2
+    settings = ev.eval_settings(cfg)
+    seed, depth = int(cfg.get("output", "seed")), int(cfg.get("output", "depth"))
+    try:
+        model, ref, _ = k1_sweep_settings(cfg)
+        if args.fixture:
+            fx = cfg.path("paths", "fixtures_dir") / "processed"
+            dataset, queries, corpus, out = "fixture", fx / "queries.tsv", fx / "corpus.jsonl", Path(args.out_dir)
+            all_refs, qrels, notes = fixture_runs(cfg)
+            ref_names = {n.split("__")[1]: n for n in all_refs}
+            refs = {m: all_refs[ref_names[m]] for m in (model, ref)}
+        else:
+            dataset, corpus = str(cfg.get("data", "dataset")), None
+            queries = cfg.path("data", "processed_dir") / "queries.tsv"
+            out = Path(args.out_dir) if args.out_dir else cfg.path("rank_report", "sensitivity_dir") / f"k1_{model}"
+            ref_names = {n.split("__")[1]: n for n in model_runs(cfg)}
+            loaded, notes = load_runs([runs_mod.run_path(cfg.path("paths", "runs_dir"), ref_names[m])
+                                       for m in (model, ref)], depth)
+            refs = {m: loaded[ref_names[m]] for m in (model, ref)}
+            qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
+        ref_names = {m: ref_names[m] for m in (model, ref)}
+        exps = k1_sweep_experiments(cfg, dataset)
+        runs_dir = out / "runs"
+        runs_mod.run_grid(cfg, out_dir=runs_dir, queries_path=queries, corpus=corpus, force=args.force,
+                          experiments=exps)
+        paths = {e["k1"]: runs_mod.run_path(runs_dir, e["run_name"]) for e in exps}
+        sweep = {k: runs_mod.read_run(p, depth=depth) for k, p in paths.items()}
+        means, ref_means, per_q, ref_pq = k1_sweep_table(sweep, refs, qrels, settings)
+        tests = best_k1_tests(means, per_q, ref_means[ref], ref_pq[ref], settings, seed)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"rank-report k1-sweep：{exc}", file=sys.stderr)
+        return 2
+    metrics = metric_names(int(settings["map_depth"]))
+    fixed_k1 = float(cfg.get("rank", "k1"))
+    anchor_ok = (all(abs(means[fixed_k1][m] - ref_means[model][m]) < 1e-12 for m in metrics)
+                 if fixed_k1 in means else None)
+    meta = runs_mod.read_meta(next(iter(paths.values())))
+    git = meta.get("git", {})
+    notes = [*notes, f"掃描 run：`{_rel(cfg, runs_dir)}/`（{len(paths)} 個），git {str(git.get('commit', '?'))[:7]}"
+             f"{'+dirty' if git.get('dirty') else ''}、`analyzer_ver` {meta.get('analyzer_ver')}；"
+             f"數值見 `{_rel(cfg, out / 'k1_sweep.csv')}`"]
+    csv_path = write_k1_sweep_csv(out / "k1_sweep.csv", means, {e["k1"]: e["run_name"] for e in exps}, metrics)
+    md = format_k1_sweep(means, ref_means, tests, model=model, ref=ref, ref_names=ref_names, fixed_k1=fixed_k1,
+                         fixed_b=float(cfg.get("rank", "b")), settings=settings, n_queries=len(qrels),
+                         anchor_ok=anchor_ok, notes=notes)
+    written = [csv_path, out / "k1_sweep.md"]
+    written[1].write_text(md, encoding="utf-8")
+    if not args.fixture:
+        report = cfg.path("paths", "k1_sweep_report")
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(md, encoding="utf-8")
+        written.append(report)
+    print(md)
+    print("已寫出 " + "、".join(str(p) for p in written))
     return 0
 
 
@@ -620,10 +842,7 @@ def _run_models(cfg: Any, args) -> int:
                 paths = list(args.runs)
             else:
                 runs_dir = cfg.path("paths", "runs_dir")
-                paths = [runs_mod.run_path(runs_dir, n) for n in experiment_runs(cfg)]
-            if not paths:
-                print("沒有要比較的 run：請在 [[experiments]] 加入 qe = \"none\" 的項目或使用 --runs", file=sys.stderr)
-                return 2
+                paths = [runs_mod.run_path(runs_dir, n) for n in model_runs(cfg)]
             results, notes = load_runs(paths, depth)
             qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
             baseline = args.baseline or f"{cfg.get('data', 'dataset')}__bm25__none__base"

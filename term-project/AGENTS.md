@@ -20,6 +20,7 @@
 - 決策一律記入 [DECISIONS](docs/specs/DECISIONS.md) 的決策紀錄（日期、ID、決策、理由）。
 - 契約變更依 [CONTRACTS](docs/specs/CONTRACTS.md) 開頭的規則處理。
 - API key 只放環境變數或未追蹤檔案，不入版控。
+- 同步環境時使用 `uv sync --locked --inexact`，不要移除本機已安裝的選配分組（verify、llm）；CI 不受影響。
 
 ## 全域 DoD（每個 task 皆需符合）
 

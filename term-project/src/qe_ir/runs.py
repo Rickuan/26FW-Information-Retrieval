@@ -20,7 +20,7 @@ import hashlib
 import json
 import re
 import subprocess
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -610,8 +610,12 @@ def grid_status(cfg: Any, exp: Mapping[str, Any], out_dir: Path, queries_path: P
 
 
 def run_grid(cfg: Any, *, out_dir: Path, queries_path: Path, corpus: Path | None = None, only: Iterable[str] = (),
-             force: bool = False, dry_run: bool = False, log: Any = print) -> dict[str, list[str]]:
+             force: bool = False, dry_run: bool = False, log: Any = print,
+             experiments: Sequence[Mapping[str, Any]] | None = None) -> dict[str, list[str]]:
     """依 `[[experiments]]` 產生 run；回傳 {"ran", "skipped", "deferred"} → run 名稱。
+
+    - `experiments` 非 None 時改用這份清單（格式同 `[[experiments]]`），不讀 config 的 `[[experiments]]`；
+      供敏感度分析（例如 T04-08 k1 掃描）產生不進主表、也不在 runs_dir 的 run。
 
     - `qe ≠ "none"` 的項目延後（QE run 由成員 B 的 runner 產生，T05-04），只列出、不執行。
     - run 已存在且 `grid_status` 為 skip 時跳過；`force` 一律重跑；`dry_run` 只列出不執行。
@@ -620,7 +624,7 @@ def run_grid(cfg: Any, *, out_dir: Path, queries_path: Path, corpus: Path | None
     from qe_ir.analyze import analyzer_from_config
     from qe_ir.index import default_index_dir
 
-    exps = list(cfg.data.get("experiments") or [])
+    exps = list(cfg.data.get("experiments") or []) if experiments is None else list(experiments)
     names = [str(e.get("run_name")) for e in exps]
     dup = sorted({n for n in names if names.count(n) > 1})
     if dup:
