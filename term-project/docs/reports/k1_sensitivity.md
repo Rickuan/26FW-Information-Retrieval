@@ -55,5 +55,5 @@ bm25f_a 首次不低於 bm25f_b 的 k1：
 - 錨點：k1 = 1.2 的掃描 run 與主表 `wands__bm25f_a__none__w32211` 指標一致。
 - `wands__bm25f_a__none__w32211`：git fece174、`analyzer_ver` a2-e6fa669f1b33
 - `wands__bm25f_b__none__w32211`：git fece174、`analyzer_ver` a2-e6fa669f1b33
-- 掃描 run：`output/sensitivity/k1_bm25f_a/runs/`（17 個），git 0b87cfb+dirty、`analyzer_ver` a2-e6fa669f1b33；數值見 `output/sensitivity/k1_bm25f_a/k1_sweep.csv`
+- 掃描 run：`output/sensitivity/k1_bm25f_a/runs/`（17 個），git 394130b、`analyzer_ver` a2-e6fa669f1b33；數值見 `output/sensitivity/k1_bm25f_a/k1_sweep.csv`
 - 由 `uv run python src/main.py rank-report k1-sweep` 產生，勿手改。
