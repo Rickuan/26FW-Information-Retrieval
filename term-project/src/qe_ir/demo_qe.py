@@ -243,7 +243,10 @@ class RealB:
 
     @staticmethod
     def live_llm_client(cfg: Config, timeout: float) -> tuple[Any, tuple[str, ...]]:
-        """B 的 OpenAI 相容 client，逾時 = `[demo] llm_timeout_s`；回傳 (client, 需遮蔽的 secrets)。
+        """B 的 OpenAI 相容 client，單次連線逾時 = `[demo] llm_timeout_s`；回傳 (client, 需遮蔽的 secrets)。
+
+        B 的 client 未設定 SDK 的 max_retries，openai SDK 失敗時會自動重試 2 次，最壞等待約 3 × llm_timeout_s
+        （plans/T03-demo.md §5：以縮短單次逾時取代修改 B 的 llm.py，保留重試帶來的容錯）。
 
         缺 API key 時 B 的 `resolve_api_key` raise RuntimeError → 只在 LLM 欄顯示錯誤。
         """
@@ -387,7 +390,8 @@ class QEAdapter:
         return self._llm_client
 
     def _llm_kwargs(self) -> dict[str, Any]:
-        """傳給 `expand_query_live_for_demo` 的參數；max_retries = 0：逾時上限即 llm_timeout_s，不重試。"""
+        """傳給 `expand_query_live_for_demo` 的參數；max_retries = 0：B 的 CachedLLMClient 層不重試
+        （SDK 層仍會自動重試 2 次，見 RealB.live_llm_client）。"""
         common = {"demo_cache_dir": self.demo_cache_dir, "max_retries": 0}
         if self.settings.llm == "mock":
             return {**common, "model": "mock", "prompt_template": MOCK_PROMPT, "prompt_ver": "mock"}

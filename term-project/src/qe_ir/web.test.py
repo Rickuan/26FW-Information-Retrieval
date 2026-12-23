@@ -52,7 +52,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(web.normalize_query("  Red   SOFA "), "red sofa")
 
     def test_llm_timeout_setting(self) -> None:
-        self.assertEqual(web.load_settings(stub_config()).llm_timeout_s, 15.0)
+        self.assertEqual(web.load_settings(stub_config()).llm_timeout_s, 5.0)
         for bad in (0, -1, True, "15"):
             with self.subTest(bad=bad), self.assertRaises(ConfigError):
                 web.load_settings(stub_config(llm_timeout_s=bad))

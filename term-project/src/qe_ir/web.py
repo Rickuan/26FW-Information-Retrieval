@@ -56,7 +56,7 @@ class DemoSettings:
     port: int
     qe_impl: str = "fake"     # "fake"（B merge 前的暫代品）或 "b"（B 的 prf／qe／llm 模組）
     llm: str = "mock"         # "mock"（fixture 的固定回應）或 "live"（即時呼叫）
-    llm_timeout_s: float = 15.0  # 即時 LLM 的逾時上限（秒）
+    llm_timeout_s: float = 5.0  # 即時 LLM 單次連線的逾時（秒）；SDK 另會自動重試 2 次（最壞約 3 倍）
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -318,7 +318,8 @@ class SearchService:
                 self.explain(r, docid)
 
     def column(self, name: str, text: str, qid: str | None) -> ColumnResult:
-        """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 於第 6 步接上（目前 pending）。"""
+        """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 欄＝轉接層的 (orig, expansion)
+        經 compose(λ) 後以 bm25 計分；LLM 欄失敗時回傳 status = error／timeout／missing（不 raise）。"""
         if name in api.MODELS:  # 等同 engine.search_text：以 analyze 後的原始 tf 為權重
             query = {t: float(n) for t, n in Counter(api.analyze(text)).items()}
             ranked = tuple(self.engine.search(query, name, k=self.depth)) if query else ()

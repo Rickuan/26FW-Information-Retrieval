@@ -14,7 +14,7 @@
 - 選配的 Pyserini 驗證另需 JDK 21（第 7 步）。
 
 ```sh
-uv sync                                  # core + dev（含 ranx）→ .venv/
+uv sync                                  # core + dev（含 ranx）+ web（streamlit）→ .venv/
 uv run python src/main.py env            # 環境檢查：每項 PASS／WARN／FAIL
 ```
 
@@ -96,12 +96,75 @@ uv run python src/main.py verify sanity                         # → output/eva
 
 `verify pyserini` 與 BM25 比對並標示是否達到 D-15 門檻（未達只標示，不當成失敗）；`verify sanity` 檢查 baseline run（第 5 步）的格式與指標，需要先有第 5 步的 run，Pyserini 部分沒有時顯示 SKIP。結果與差異來源記在 [docs/specs/DECISIONS.md](docs/specs/DECISIONS.md) 的 D-15、D-34。
 
+## Web demo
+
+輸入 query，並排比較各排序模型與 QE 方法的結果（Streamlit，D-29）。
+
+**前置條件**：快速開始第 1～4 步，再產生 Rocchio 擴展檔：
+
+```sh
+uv run python src/main.py qe rocchio     # → output/expansions/rocchio__d10_t20.jsonl（不呼叫 API）
+```
+
+**啟動**：
+
+```sh
+uv run python src/main.py demo           # 開 http://localhost:8501（--port 可改；Ctrl+C 結束）
+```
+
+可以從下拉選單選 WANDS 的 480 個 query（選取即查詢），也可以自由輸入。自由輸入的文字（去空白、轉小寫後）若等於某個 WANDS query，視為該 query。
+
+**三欄**：
+- **第一欄**：排序模型，欄內下拉切換 BM25／BM25F-b（預設 BM25）。
+- **Rocchio**、**LLM**：QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／即時）與 λ（取自 `[qe]`）。WANDS query 讀擴展檔；自由輸入時，Rocchio 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
+
+**畫面標示**：
+- 卡片標題前的圓點是 qrels 標註（只有 WANDS query 有）：🟢 Exact、🟠 Partial、🔴 Irrelevant、⚪ 未標註。WANDS query 的各欄另外顯示 nDCG@10。
+- 詞的顏色：**藍色**是原 query 詞，**橘色**是擴展詞。欄首列出加權 query 的詞與權重，卡片中的商品文字也以同樣顏色高亮。
+- 展開卡片可以看到商品原文、它在其他欄的名次，以及分數拆解。
+
+**設定**：`config.toml` 的 `[demo]`，各鍵的說明見該檔註解。主要設定如下：
+- `columns`：欄位清單；
+- `top_k`：每欄顯示的卡片數；
+- `port`：網址的埠號；
+- `rocchio_expansion`、`llm_expansion`：擴展檔路徑；
+- `llm`：自由輸入的 LLM，`mock` 或 `live`；
+- `llm_timeout_s`：即時 LLM 單次連線的逾時（預設 5 秒）。SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。
+
+本機覆寫寫在 `config.local.toml`（見[環境](#環境)）。
+
+### 即時 LLM（選配）
+
+預設 `llm = "mock"`，不需要 API key：WANDS query 的 LLM 欄讀擴展檔，自由輸入用 fixture 的固定回應。要試自由輸入的即時 LLM：
+
+1. 安裝 `llm` 分組：`uv sync --group llm`。
+2. 設定 API key。讀取順序見 [DECISIONS](docs/specs/DECISIONS.md#決策紀錄) 的 D-17（2026-12-19），一般設環境變數 `LLM_API_KEY` 即可。key 不得寫進 `config.toml`。
+3. 在 `config.local.toml` 加上：
+   ```toml
+   [demo]
+   llm = "live"
+   ```
+4. 以 `uv run --group llm python src/main.py demo` 啟動。
+
+自由輸入**每次送出都會呼叫一次 API**，不會讀取先前的結果，免費額度的數字見[成員 B 的 T05 計畫 §0](plans/.done.T05-qe.md#0-決策摘要與待定事項)。結果只寫入 `output/cache/llm_demo/`，不會進入任何評估（[CONTRACTS §9-7](docs/specs/CONTRACTS.md#9-技術注意事項)）。即時呼叫失敗或逾時，只有 LLM 欄顯示錯誤；`llm_timeout_s` 為單次連線的逾時，SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。WANDS query 一律不即時呼叫。
+
+### 新 clone 的 repo：取得擴展檔
+
+`output/` 不進版控。擴展檔的交接方式（D-05）尚未定案，見 [CONTRACTS §1.1](docs/specs/CONTRACTS.md#11-交接產物的版控)。
+
+- **Rocchio**：執行上方的 `qe rocchio`。不執行時，demo 照常啟動，WANDS query 的 Rocchio 欄改為即時計算，終端機會印出提示。
+- **LLM**：向成員 B 取得正式快取，放到 `output/cache/llm/`，再執行：
+  ```sh
+  uv run python src/main.py qe llm-generate --postprocess-only   # 只讀快取，不呼叫 API
+  ```
+  會產生 `output/expansions/llm__gemini-3.5-flash-lite__v1.jsonl`。在取得之前，demo 照常啟動，WANDS query 的 LLM 欄顯示「缺少 LLM 擴展檔」與取得方式，其他欄不受影響。放好檔案後請重新啟動 demo。
+
 ## 環境
 
 所有指令都在 `term-project/` 下執行。
 
 ```sh
-uv sync                      # core + dev
+uv sync                      # core + dev + web
 uv sync --group verify       # 選配：Pyserini 驗證（需要 JDK 21；見快速開始第 7 步）
 uv run python src/main.py env            # 環境檢查（--verify 另檢查 Java、pyserini）
 ```
