@@ -7,7 +7,7 @@
 | ID | 任務 | 依賴 | DoD |
 |---|---|---|---|
 | T08-01 | 報告骨架 + 限制與威脅段落 | T06-02（B）、T02-06（A） | 各節依下方對應表建立標題與待填摘要；限制段涵蓋 LLM 洩漏、未標註文件、無獨立 test、Pyserini 差異，且與實際做法一致 |
-| T08-02 | 重現流程 `reproduce` 子命令（自正式快取重跑至結果）+ README；`src/qe_ir/reproduce.py` 由 A 撰寫，B 提供自己模組的公開函式並 review | T00-01（A）+ 全部必做 task；D-05 | 乾淨環境下 `uv run python src/main.py reproduce` 可重現主表；流程不讀 demo 快取；交接產物的取得方式依 D-05 |
+| T08-02 | 重現流程 `reproduce` 子命令（自正式快取重跑至結果）+ README；`src/qe_ir/experiments/reproduce.py` 由 A 撰寫，B 提供自己模組的公開函式並 review | T00-01（A）+ 全部必做 task；D-05 | 乾淨環境下 `uv run python src/main.py reproduce` 可重現主表；流程不讀 demo 快取；交接產物的取得方式依 D-05 |
 | T08-03 | 結果合成總表（J3：排序模型 + QE 方法 + 顯著性） | T06-04（B）、T04-01（A） | 單一總表可由指令重生 |
 | T08-04 | 簡報 | T08-01 | 依課程要求；含 demo 展示 |
 

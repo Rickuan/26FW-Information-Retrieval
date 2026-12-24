@@ -1,6 +1,6 @@
 # Fixtures（T00-02；CONTRACTS §7）
 
-所有模組都要能只靠這裡的資料與 stub 引擎（`qe_ir.stub`）完成開發與測試。路徑一律透過 `qe_ir.testing.fixture_path(...)` 取得（根目錄取自 `config.toml` 的 `[paths] fixtures_dir`）。fixture 的格式與涵蓋範圍由 `src/qe_ir/testing.test.py` 檢查。
+所有模組都要能只靠這裡的資料與 stub 引擎（`qe_ir.engine.stub`）完成開發與測試。路徑一律透過 `qe_ir.core.testing.fixture_path(...)` 取得（根目錄取自 `config.toml` 的 `[paths] fixtures_dir`）。fixture 的格式與涵蓋範圍由 `src/qe_ir/core/testing.test.py` 檢查。
 
 | 路徑 | 內容 | 給誰用 |
 |---|---|---|
@@ -45,7 +45,7 @@ name、description、features 都是已斷詞的小寫文字（標點前後有�
 - `meta.analyzer_ver` 是產生時的 analyzer 版本。`analyzer_ver` 改變後（CONTRACTS §3 視為失效），在 `term-project/` 下重新產生：
 
   ```
-  uv run python -c "import sys; sys.path.insert(0, 'src'); from qe_ir.testing import regenerate_fixture_expansions as r; r(write=True)"
+  uv run python -c "import sys; sys.path.insert(0, 'src'); from qe_ir.core.testing import regenerate_fixture_expansions as r; r(write=True)"
   ```
 
   重產時 `orig` 由 query、LLM 由 `raw` 各呼叫一次 `analyze()`；Rocchio／RM3 只保留仍在 fixture 詞彙表中的詞並重新正規化（不重新分析，因為 `analyze()` 不冪等）。`testing.test.py` 會檢查檔案等於重產的結果，忘了重產時測試失敗。
@@ -99,4 +99,4 @@ query 一律為 `{"red": 1}`，只有 h1 含 red，所以結果只有 h1。
 - ‖d‖ = log10 2 · sqrt((1 + log10 2)² + 3) = log10 2 · sqrt(1.692679 + 3) ≈ log10 2 · 2.166259
 - term_score = idf(red) · (1 + log10 2) · log10 2 / ‖d‖ = log10 2 · (1 + log10 2) / sqrt((1 + log10 2)² + 3) ≈ 0.301030 · 1.301030 / 2.166259 ≈ **0.180795**
 
-預期值（完整精度）寫在 `hand/cases.json`，由 `src/qe_ir/stub.test.py` 檢查（誤差 ≤ 1e-6）。
+預期值（完整精度）寫在 `hand/cases.json`，由 `src/qe_ir/engine/stub.test.py` 檢查（誤差 ≤ 1e-6）。

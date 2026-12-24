@@ -1,7 +1,7 @@
 # WANDS schema 探查報告（T01-01）
 
 > 探查日期：2026-12-11；資料版本：WANDS `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`（來源與授權見 [DATA.md](../specs/DATA.md)）。
-> 重跑方式：在 `term-project/` 下執行 `uv run python src/main.py data inspect`，完整數字寫入 `output/data/schema_inspect.md`（不進版控）。程式為 `src/qe_ir/data.py`。
+> 重跑方式：在 `term-project/` 下執行 `uv run python src/main.py data inspect`，完整數字寫入 `output/data/schema_inspect.md`（不進版控）。程式為 `src/qe_ir/data/wands.py`。
 > 讀法比照官方 `read_dataset.ipynb`：`pandas.read_csv(path, sep="\t")`。
 
 ## 結論

@@ -4,7 +4,7 @@
 
 ## 1. 目錄結構
 
-以 HW3 為範本：程式全部放在 `src/`；`src/main.py` 是唯一入口；模組平放在單一子套件 `src/qe_ir/`（不再往下分層）；不另設 `scripts/`、`notebooks/`、`tests/`，也不使用 Makefile。
+以 HW3 為範本：程式全部放在 `src/`；`src/main.py` 是唯一入口；模組放在套件 `src/qe_ir/` 之下，依功能分成七個子套件（`core/`、`data/`、`engine/`、`experiments/`、`expansion/`、`evaluation/`、`demo/`；D-46），`qe_ir/` 與各子套件的 `__init__.py` 只有 docstring、不 re-export，一律以完整路徑匯入（`from qe_ir.core import config`）；不另設 `scripts/`、`notebooks/`、`tests/`，也不使用 Makefile。
 
 ```
 term-project/
@@ -28,7 +28,14 @@ term-project/
 │   └── eval/                        # metrics.csv per_query.csv query_features.csv efficiency.csv figures/ tables/ verify/
 ├── src/
 │   ├── main.py                      # 唯一入口：uv run python src/main.py <子命令>
-│   ├── qe_ir/                       # 全部模組平放於此；測試檔 [filename].test.py 與模組同目錄
+│   ├── qe_ir/                       # 套件根（只有 __init__.py）；測試檔 [filename].test.py 與模組同目錄
+│   │   ├── core/                    # config env api testing：設定、環境、§5 介面、測試 helper
+│   │   ├── data/                    # wands：WANDS 原始資料 → corpus／queries／qrels
+│   │   ├── engine/                  # analyze index rank stub：文字處理、索引、排序模型、stub 引擎
+│   │   ├── experiments/             # runs verify rank_experiments rank_summary reproduce
+│   │   ├── expansion/               # llm prf qe：查詢擴展
+│   │   ├── evaluation/              # evaluate analysis plots：評估、分析、圖表
+│   │   └── demo/                    # web qe_adapter：Web demo
 │   ├── prompts/                     # v1_*.txt（含版本 id）
 │   └── templates/                   # Web demo 模板（僅在 D-29 選定的框架需要時建立）
 └── docs/                            # 本組文件 + OVERVIEW.md、specs/（API.md 等）、reports/（data_report.md experiments.md qe_sample_review.md）
@@ -39,27 +46,28 @@ term-project/
 | 檔案 | 負責人 | 內容 | 對應 task |
 |---|---|---|---|
 | `src/main.py` | A | 子命令註冊表（見 §1.3）；B 的子命令由 B 以 PR 新增註冊列 | T00-01 |
-| `src/qe_ir/config.py` | A | 讀取 `config.toml`，若 `config.local.toml` 存在則逐鍵覆寫（比照 HW3 `rag/config.py`）；路徑以 `term-project/` 為基準解析 | T00-01 |
-| `src/qe_ir/env.py` | A | `env` 子命令：環境檢查（Python、RAM、磁碟；verify 分組下檢查 Java 與 pyserini） | T00-01 |
-| `src/qe_ir/testing.py` | A | 測試 helper；提供 `fixtures/` 路徑 | T00-02 |
-| `src/qe_ir/api.py` | A | §5 介面的唯一入口 | T00-03、T02-05 |
-| `src/qe_ir/stub.py` | A | fixture 上的暴力法 stub 引擎；直接照 §6 公式以迴圈計算，作為 VSM、BM25、BM25F-a、BM25F-b 的參考實作 | T00-03 |
-| `src/qe_ir/runs.py` | A | TREC run 讀寫、run meta、實驗登錄表、實驗網格執行器 | T00-04、T04-02、T04-03 |
-| `src/qe_ir/data.py` | A | `data` 子命令：schema 探查、corpus／queries／qrels writer、驗證器、資料統計圖（原始資料手動下載，見 DATA.md） | T01-01～T01-04 |
-| `src/qe_ir/analyze.py` | A | `analyze()` 與 `analyzer_ver` | T02-01 |
-| `src/qe_ir/index.py` | A | 分欄位與串接 inverted index、forward index、collection 統計、序列化 | T02-02 |
-| `src/qe_ir/rank.py` | A | VSM、BM25、BM25F-a、BM25F-b、`search`、`search_text`、`explain` | T02-03～T02-05 |
-| `src/qe_ir/verify.py` | A | Pyserini 索引與比對、baseline 健全性檢查 | T02-06、T02-07 |
-| `src/qe_ir/rank_experiments.py` | A | 模型比較主表、效率、欄位／stemming 消融、5-fold CV、k1/b 敏感度 | T04-01、T04-04～T04-08 |
-| `src/qe_ir/web.py` | A | Web demo | T03-01～T03-06 |
-| `src/qe_ir/demo_qe.py` | A | Web demo 的 QE 轉接層（Rocchio／LLM 欄的擴展來源；B merge 前的暫代品與 B 實作的切換） | T03-01 |
-| `src/qe_ir/reproduce.py` | A | `reproduce` 子命令：只呼叫各模組的公開函式串成完整流程 | T08-02 |
-| `src/qe_ir/llm.py` | B | LLM client、正式快取、批次生成、後處理、demo 用不走快取的介面 | T05-01～T05-03、T05-08、T05-13 |
-| `src/qe_ir/prf.py` | B | Rocchio、RM3 | T05-05、T05-06 |
-| `src/qe_ir/qe.py` | B | composer、各 QE 方法的 runner、QE 相關敏感度與疊加實驗 | T05-04、T05-07、T05-09～T05-15 |
-| `src/qe_ir/evaluate.py` | B | 評估指標、judged@k、顯著性、結果彙整、condensed-list、bootstrap | T06-02～T06-06 |
-| `src/qe_ir/analysis.py` | B | per-query Δ、query 特徵、分組、案例研究、擴展詞命中率、oracle、選擇性擴展 | T07-01～T07-03、T07-05～T07-07 |
-| `src/qe_ir/plots.py` | B | `figures` 子命令：分析圖表 | T07-01、T07-04 |
+| `src/qe_ir/core/config.py` | A | 讀取 `config.toml`，若 `config.local.toml` 存在則逐鍵覆寫（比照 HW3 `rag/config.py`）；路徑以 `term-project/` 為基準解析 | T00-01 |
+| `src/qe_ir/core/env.py` | A | `env` 子命令：環境檢查（Python、RAM、磁碟；verify 分組下檢查 Java 與 pyserini） | T00-01 |
+| `src/qe_ir/core/api.py` | A | §5 介面的唯一入口 | T00-03、T02-05 |
+| `src/qe_ir/core/testing.py` | A | 測試 helper；提供 `fixtures/` 路徑 | T00-02 |
+| `src/qe_ir/data/wands.py` | A | `data` 子命令：schema 探查、corpus／queries／qrels writer、驗證器、資料統計圖（原始資料手動下載，見 DATA.md） | T01-01～T01-04 |
+| `src/qe_ir/engine/analyze.py` | A | `analyze()` 與 `analyzer_ver` | T02-01 |
+| `src/qe_ir/engine/index.py` | A | 分欄位與串接 inverted index、forward index、collection 統計、序列化 | T02-02 |
+| `src/qe_ir/engine/rank.py` | A | VSM、BM25、BM25F-a、BM25F-b、`search`、`search_text`、`explain` | T02-03～T02-05 |
+| `src/qe_ir/engine/stub.py` | A | fixture 上的暴力法 stub 引擎；直接照 §6 公式以迴圈計算，作為 VSM、BM25、BM25F-a、BM25F-b 的參考實作 | T00-03 |
+| `src/qe_ir/experiments/runs.py` | A | TREC run 讀寫、run meta、實驗登錄表、實驗網格執行器 | T00-04、T04-02、T04-03 |
+| `src/qe_ir/experiments/verify.py` | A | Pyserini 索引與比對、baseline 健全性檢查 | T02-06、T02-07 |
+| `src/qe_ir/experiments/rank_experiments.py` | A | 模型比較主表、效率、欄位／stemming 消融、5-fold CV、k1/b 敏感度 | T04-01、T04-04～T04-08 |
+| `src/qe_ir/experiments/rank_summary.py` | A | `rank-report summary`：彙整排序實驗（模型比較、欄位消融、k1 掃描、效率）成一份摘要，只讀已產生的結果 | T04（`rank-report summary`） |
+| `src/qe_ir/experiments/reproduce.py` | A | `reproduce` 子命令：只呼叫各模組的公開函式串成完整流程 | T08-02 |
+| `src/qe_ir/expansion/llm.py` | B | LLM client、正式快取、批次生成、後處理、demo 用不走快取的介面 | T05-01～T05-03、T05-08、T05-13 |
+| `src/qe_ir/expansion/prf.py` | B | Rocchio、RM3 | T05-05、T05-06 |
+| `src/qe_ir/expansion/qe.py` | B | composer、各 QE 方法的 runner、QE 相關敏感度與疊加實驗 | T05-04、T05-07、T05-09～T05-15 |
+| `src/qe_ir/evaluation/evaluate.py` | B | 評估指標、judged@k、顯著性、結果彙整、condensed-list、bootstrap | T06-02～T06-06 |
+| `src/qe_ir/evaluation/analysis.py` | B | per-query Δ、query 特徵、分組、案例研究、擴展詞命中率、oracle、選擇性擴展 | T07-01～T07-03、T07-05～T07-07 |
+| `src/qe_ir/evaluation/plots.py` | B | `figures` 子命令：分析圖表 | T07-01、T07-04 |
+| `src/qe_ir/demo/web.py` | A | Web demo | T03-01～T03-06 |
+| `src/qe_ir/demo/qe_adapter.py` | A | Web demo 的 QE 轉接層（Rocchio／RM3／LLM 欄的擴展來源、demo 快取；`FakeB`／`RealB` 切換） | T03-01 |
 
 非程式檔的負責人：`fixtures/` 由 A 建立，B 只新增自己的評估參考值檔（ranx 產生，T06-02）與假 expansion／run 檔；`src/prompts/` 歸 B；`src/templates/` 歸 A；`config.toml` 的各區段由使用該區段的模組負責人維護（`[eval]` 歸 B，T06-01；`[[experiments]]` 歸 A）；`config.local.toml` 由各成員自行維護、不進版控。
 
@@ -90,29 +98,30 @@ term-project/
 ### 1.2 測試規則
 
 - 測試框架：`unittest`；不使用 pytest，不使用 `conftest.py`。
-- 測試檔與被測模組放在同一目錄，命名 `[filename].test.py`（例：`src/qe_ir/rank.test.py`），結尾為 `if __name__ == "__main__": unittest.main()`。
+- 測試檔與被測模組放在同一目錄，命名 `[filename].test.py`（例：`src/qe_ir/engine/rank.test.py`），結尾為 `if __name__ == "__main__": unittest.main()`。
 - 每個測試檔可在 `term-project/` 下以 `uv run python <path>` 逐檔執行（與 repo CI 一致）。
-- 不做可編輯安裝。比照 HW3，測試檔在任何 `qe_ir` import 之前加入一行 `sys.path.insert(0, str(Path(__file__).resolve().parents[1]))`，把 `src/` 放到匯入路徑最前面，再以 `from qe_ir.<模組> import ...` 匯入，避免同一模組以兩個名稱被載入兩份。`src/main.py` 直接執行時 `src/` 已在匯入路徑上，不需要這一行。
-- 共用 helper 放在 `qe_ir.testing`（`src/qe_ir/testing.py`），並由它提供 fixture 資料路徑；fixture 資料放在 `term-project/fixtures/`，路徑取自 `config.toml` 的 `[paths] fixtures_dir`，以 `term-project/` 為基準解析（比照 HW3），與目前工作目錄無關。
+- 不做可編輯安裝。比照 HW3，測試檔在任何 `qe_ir` import 之前加入一行 `sys.path.insert(0, str(Path(__file__).resolve().parents[2]))`（測試檔位於 `src/qe_ir/<子套件>/`），把 `src/` 放到匯入路徑最前面，再以 `from qe_ir.<子套件>.<模組> import ...` 或 `from qe_ir.<子套件> import <模組>` 匯入，避免同一模組以兩個名稱被載入兩份。`src/main.py` 直接執行時 `src/` 已在匯入路徑上，不需要這一行。
+- 全部測試：`for t in src/*.test.py src/qe_ir/*/*.test.py; do uv run python "$t" || break; done`（CI 以 `rglob("*.test.py")` 找出全部測試檔）。
+- 共用 helper 放在 `qe_ir.core.testing`（`src/qe_ir/core/testing.py`），並由它提供 fixture 資料路徑；fixture 資料放在 `term-project/fixtures/`，路徑取自 `config.toml` 的 `[paths] fixtures_dir`，以 `term-project/` 為基準解析（比照 HW3），與目前工作目錄無關。
 
 ### 1.3 子命令
 
-所有操作一律以 `uv run python src/main.py <子命令>` 執行（在 `term-project/` 下）；`uv run python src/main.py --help` 列出全部子命令。比照 HW3 的 `src/main.py`：`main.py` 只維護「子命令 → 模組」的註冊表，只匯入被選中的模組；每個子命令模組實作 `HELP: str`、`add_arguments(parser)`、`run(args) -> int` 三項。
+所有操作一律以 `uv run python src/main.py <子命令>` 執行（在 `term-project/` 下）；`uv run python src/main.py --help` 列出全部子命令。比照 HW3 的 `src/main.py`：`main.py` 只維護「子命令 → 模組」的註冊表（模組欄為 `src/qe_ir/` 之下的路徑；註冊表中寫成 `qe_ir.<子套件>.<模組>`），只匯入被選中的模組；每個子命令模組實作 `HELP: str`、`add_arguments(parser)`、`run(args) -> int` 三項。
 
 | 子命令 | 模組 | 負責人 |
 |---|---|---|
-| `env` | `env.py` | A |
-| `data`（inspect／build／validate／stats） | `data.py` | A |
-| `index` | `index.py` | A |
-| `run`（排序模型 run；`--grid` 讀 `config.toml` 的 `[[experiments]]`） | `runs.py` | A |
-| `verify` | `verify.py` | A |
-| `rank-report` | `rank_experiments.py` | A |
-| `demo` | `web.py` | A |
-| `reproduce` | `reproduce.py` | A（共同 task T08-02） |
-| `qe`（llm-generate／rocchio／rm3／run；內部呼叫 `llm.py`、`prf.py`） | `qe.py` | B |
-| `eval` | `evaluate.py` | B |
-| `analysis` | `analysis.py` | B |
-| `figures` | `plots.py` | B |
+| `env` | `core/env.py` | A |
+| `data`（inspect／build／validate／stats） | `data/wands.py` | A |
+| `index` | `engine/index.py` | A |
+| `run`（排序模型 run；`--grid` 讀 `config.toml` 的 `[[experiments]]`） | `experiments/runs.py` | A |
+| `verify` | `experiments/verify.py` | A |
+| `rank-report` | `experiments/rank_experiments.py`（`summary` 交給 `experiments/rank_summary.py`） | A |
+| `demo` | `demo/web.py` | A |
+| `reproduce` | `experiments/reproduce.py` | A（共同 task T08-02） |
+| `qe`（llm-generate／rocchio／rm3／run；內部呼叫 `expansion/llm.py`、`expansion/prf.py`） | `expansion/qe.py` | B |
+| `eval` | `evaluation/evaluate.py` | B |
+| `analysis` | `evaluation/analysis.py` | B |
+| `figures` | `evaluation/plots.py` | B |
 
 子命令內的選項由各模組負責人自行定義，寫入 `docs/specs/API.md` 或模組 docstring。
 
@@ -200,7 +209,7 @@ term-project/
 - **評估指標的參考答案**（成員 B，T06-02）：nDCG@10、Recall、MAP 以 ranx 在 fixture 上算出的值為準，不必手算；ranx 沒有提供的指標（例如 judged@k）以極小手算案例驗證。
 - **假檔案**：三種方法各一份假的 expansion jsonl、假的 run 檔、Mock LLM client 的固定回應。
 
-所有模組都要能只靠 fixture 與 T00-03 的 stub 引擎完成開發與測試。fixture 路徑由 `qe_ir.testing` 提供（§1.2）。
+所有模組都要能只靠 fixture 與 T00-03 的 stub 引擎完成開發與測試。fixture 路徑由 `qe_ir.core.testing` 提供（§1.2）。
 
 ## 8. A↔B 交接表與接合點
 
