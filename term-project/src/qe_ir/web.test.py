@@ -23,7 +23,9 @@ from qe_ir.testing import load_qrels, load_queries
 _TMP = tempfile.TemporaryDirectory()
 STUB = {"engine": "stub", "llm_demo_cache_dir": str(Path(_TMP.name) / "llm_demo"),
         # 測試不依 config.toml 的 J2 設定（output/ 擴展檔不進版控）：固定用 fixture 與暫代品
-        "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl"}
+        "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
+        # 本檔測即時路徑（含失敗標記），各測試共用同一個 demo 快取 → 關閉重複使用；重複使用另見 demo_qe.test.py
+        "llm_reuse_cache": False}
 
 
 def stub_config(**overrides):

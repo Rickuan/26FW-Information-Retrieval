@@ -160,7 +160,9 @@ class DemoCacheIsolationTest(unittest.TestCase):
 class QEAdapterTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.service = web.SearchService.from_config(stub_config())
+        tmp = tempfile.TemporaryDirectory()  # 獨立的 demo 快取：其他測試寫入的 "red sofa" 不會讓這裡命中
+        cls.addClassCleanup(tmp.cleanup)
+        cls.service = web.SearchService.from_config(stub_config(llm_demo_cache_dir=str(Path(tmp.name) / "llm_demo")))
         cls.qe = cls.service.qe
 
     def test_wands_query_reads_expansion_file(self) -> None:
@@ -344,6 +346,140 @@ class RealBTest(unittest.TestCase):
             self.assertIn("couch", adapter.llm("red sofa", None).expansion)
             self.assertEqual(len(list(demo.iterdir())), 1)
             self.assertEqual([p for p in Path(tmp).rglob("*") if p.is_file() and p.parent != demo], [])
+
+
+@unittest.skipUnless(importlib.util.find_spec("qe_ir.llm"), "B 的 llm 尚未 merge 進 main")
+class DemoCacheReuseTest(unittest.TestCase):
+    """`[demo] llm_reuse_cache`：自由輸入同一個 query 只呼叫一次 API，之後讀 demo 快取（key 同 B，用 B 的函式）。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.demo = Path(tmp.name) / "llm_demo"
+
+    def client(self, **failures):
+        """B 的 MockLLMClient（記錄 calls），不呼叫 API。"""
+        return demo_qe.RealB.mock_llm_client(fixture_path("llm", "mock_responses.json"), failures=failures)
+
+    def adapter(self, client, *, llm="live", model=None, prompt=None, **overrides):
+        """qe_impl = "b"；live 模式注入 Mock client（不需 API key），可改 [llm] model 與 prompt 檔。"""
+        cfg = stub_config(qe_impl="b", llm=llm, llm_demo_cache_dir=str(self.demo), **overrides)
+        if model is not None:
+            cfg.data["llm"]["model"] = model
+        if prompt is not None:
+            cfg.data["demo"]["llm_prompt"] = str(prompt)
+        service = web.SearchService.from_config(cfg)
+        return demo_qe.QEAdapter(service.engine, cfg, web.load_settings(cfg), llm_client=client)
+
+    def cache_files(self) -> list[Path]:
+        return sorted(self.demo.glob("*.json")) if self.demo.exists() else []
+
+    def test_second_submit_reuses_demo_cache(self) -> None:
+        for llm in ("live", "mock"):
+            with self.subTest(llm=llm):
+                for f in self.cache_files():
+                    f.unlink()
+                client = self.client()
+                adapter = self.adapter(client, llm=llm)
+                first = adapter.llm("red sofa", None)
+                self.assertEqual((len(client.calls), len(self.cache_files())), (1, 1))
+                self.assertTrue(first.source.startswith("即時"))
+                second = adapter.llm("red sofa", None)
+                self.assertEqual(len(client.calls), 1)  # 第二次沒有呼叫 client
+                self.assertEqual((second.orig, second.expansion), (first.orig, first.expansion))
+                self.assertTrue(second.source.startswith("demo 快取"))
+                self.assertIn("couch", second.expansion)
+                # 新的 adapter（例如重新啟動 demo）同樣命中
+                other = self.client()
+                self.assertTrue(self.adapter(other, llm=llm).llm("red sofa", None).source.startswith("demo 快取"))
+                self.assertEqual(other.calls, [])
+
+    def test_key_matches_b_live_function(self) -> None:
+        """B 的 expand_query_live_for_demo 寫入的快取，RealB.load_demo_cache 以相同參數讀得到、結果一致。"""
+        kwargs = {"model": "m1", "prompt_template": "Expand: {query}", "prompt_ver": "v1",
+                  "demo_cache_dir": self.demo, "params": {"temperature": 0.0}, "keywords_weight": 0.6}
+        from qe_ir.llm import expand_query_live_for_demo
+
+        live = expand_query_live_for_demo("red sofa", self.client(), max_retries=0, **kwargs)
+        hit = demo_qe.RealB.load_demo_cache("red sofa", max_retries=0, **kwargs)
+        for key in ("qid", "query", "orig", "expansion", "raw"):
+            self.assertEqual(hit[key], live[key])
+        self.assertEqual({k: v for k, v in hit["meta"].items() if k != "ts"},
+                         {k: v for k, v in live["meta"].items() if k != "ts"})
+        # model、prompt、參數或 query 任一不同 → 未命中
+        for change in ({"model": "m2"}, {"prompt_template": "Other: {query}"}, {"params": {"temperature": 0.5}}):
+            with self.subTest(change=change):
+                self.assertIsNone(demo_qe.RealB.load_demo_cache("red sofa", **{**kwargs, **change}))
+        self.assertIsNone(demo_qe.RealB.load_demo_cache("blue sofa", **kwargs))
+
+    def test_different_model_or_prompt_is_a_miss(self) -> None:
+        client = self.client()
+        self.adapter(client, model="model-a").llm("red sofa", None)
+        self.adapter(client, model="model-b").llm("red sofa", None)
+        self.assertEqual(len(client.calls), 2)
+        prompt = self.demo.parent / "v2_prompt.txt"
+        prompt.write_text("# prompt_ver: v2\nList synonyms for: {query}\n", encoding="utf-8")
+        exp = self.adapter(client, model="model-b", prompt=prompt).llm("red sofa", None)
+        self.assertEqual((len(client.calls), exp.source), (3, "即時 LLM"))
+        self.assertEqual(len(self.cache_files()), 3)
+        self.assertEqual(self.adapter(client, model="model-a").llm("red sofa", None).source, "demo 快取")
+        self.assertEqual(len(client.calls), 3)
+
+    def test_reuse_disabled_calls_every_time(self) -> None:
+        client = self.client()
+        adapter = self.adapter(client, llm_reuse_cache=False)
+        for _ in range(3):
+            self.assertEqual(adapter.llm("red sofa", None).source, "即時 LLM")
+        self.assertEqual(len(client.calls), 3)
+        self.assertEqual(len(self.cache_files()), 1)  # 仍照舊寫入（同 key 覆寫）
+        with self.assertRaises(ConfigError):
+            self.adapter(client, llm_reuse_cache="yes")
+
+    def test_corrupt_cache_is_a_miss(self) -> None:
+        client = self.client()
+        adapter = self.adapter(client)
+        first = adapter.llm("red sofa", None)
+        [path] = self.cache_files()
+        for broken in ("{not json", json.dumps({"model": "x"}), ""):
+            with self.subTest(broken=broken):
+                path.write_text(broken, encoding="utf-8")
+                calls = len(client.calls)
+                exp = adapter.llm("red sofa", None)
+                self.assertEqual((len(client.calls), exp.source), (calls + 1, "即時 LLM"))
+                self.assertEqual(exp.expansion, first.expansion)
+                self.assertEqual(adapter.llm("red sofa", None).source, "demo 快取")  # 即時成功後覆寫，恢復命中
+
+    def test_failure_writes_nothing_then_retry_goes_live(self) -> None:
+        client = self.client(**{"red sofa": [TimeoutError("slow")]})
+        adapter = self.adapter(client)
+        with self.assertRaises(demo_qe.LiveLLMError):
+            adapter.llm("red sofa", None)
+        self.assertEqual(self.cache_files(), [])
+        self.assertEqual(adapter.llm("red sofa", None).source, "即時 LLM")
+        self.assertEqual((len(client.calls), adapter.llm("red sofa", None).source), (2, "demo 快取"))
+
+    def test_wands_query_never_reads_demo_cache(self) -> None:
+        """WANDS query 一律讀擴展檔：即使 demo 快取有同文字的紀錄，也不使用、不呼叫。"""
+        client = self.client()
+        adapter = self.adapter(client, llm="mock")
+        adapter.llm("red sofa", None)
+        self.assertEqual(adapter.llm("red sofa", "0").source, "擴展檔")
+        with contextlib.redirect_stderr(io.StringIO()):  # 啟動提示「找不到 LLM 擴展檔」
+            missing = self.adapter(client, llm="mock", llm_expansion=str(self.demo.parent / "none.jsonl"))
+        with self.assertRaises(demo_qe.MissingExpansionError):
+            missing.llm("red sofa", "0")
+        self.assertEqual(len(client.calls), 1)
+
+    def test_fake_b_round_trip(self) -> None:
+        client = demo_qe.FakeB.mock_llm_client(fixture_path("llm", "mock_responses.json"))
+        cfg = stub_config(llm_demo_cache_dir=str(self.demo))
+        service = web.SearchService.from_config(cfg)
+        adapter = demo_qe.QEAdapter(service.engine, cfg, web.load_settings(cfg), llm_client=client)
+        first = adapter.llm("red sofa", None)
+        second = adapter.llm("red sofa", None)
+        self.assertEqual((len(client.calls), first.source, second.source),
+                         (1, "即時（Mock LLM）", "demo 快取（Mock LLM）"))
+        self.assertEqual(second.expansion, first.expansion)
 
 
 if __name__ == "__main__":

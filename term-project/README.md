@@ -138,7 +138,7 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 
 **三欄**：
 - **第一欄**：排序模型，欄內下拉切換 BM25／BM25F-b（預設 BM25）。
-- **Rocchio**、**LLM**：QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／即時）與 λ（取自 `[qe]`）。WANDS query 讀擴展檔；自由輸入時，Rocchio 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
+- **Rocchio**、**LLM**：QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／demo 快取／即時）與 λ（取自 `[qe]`）。WANDS query 讀擴展檔；自由輸入時，Rocchio 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
 
 **畫面標示**：
 - 卡片標題前的圓點是 qrels 標註（只有 WANDS query 有）：🟢 Exact、🟠 Partial、🔴 Irrelevant、⚪ 未標註。WANDS query 的各欄另外顯示 nDCG@10。
@@ -151,6 +151,7 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 - `port`：網址的埠號；
 - `rocchio_expansion`、`llm_expansion`：擴展檔路徑；
 - `llm`：自由輸入的 LLM，`mock` 或 `live`；
+- `llm_reuse_cache`：自由輸入的 LLM 是否重複使用 demo 快取（預設 `true`，見下文）；
 - `llm_timeout_s`：即時 LLM 單次連線的逾時（預設 5 秒）。SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。
 
 本機覆寫寫在 `config.local.toml`（見[環境](#環境)）。
@@ -168,7 +169,7 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
    ```
 4. 以 `uv run --group llm python src/main.py demo` 啟動。
 
-自由輸入**每次送出都會呼叫一次 API**，不會讀取先前的結果，免費額度的數字見[成員 B 的 T05 計畫 §0](plans/.done.T05-qe.md#0-決策摘要與待定事項)。結果只寫入 `output/cache/llm_demo/`，不會進入任何評估（[CONTRACTS §9-7](docs/specs/CONTRACTS.md#9-技術注意事項)）。即時呼叫失敗或逾時，只有 LLM 欄顯示錯誤；`llm_timeout_s` 為單次連線的逾時，SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。WANDS query 一律不即時呼叫。
+自由輸入的 query **第一次送出時呼叫一次 API**，成功的結果寫入 demo 快取 `output/cache/llm_demo/`；之後再送出相同的 query（model、prompt、參數也相同），直接重複使用 demo 快取、不再呼叫 API，LLM 欄的來源顯示「demo 快取」（即時呼叫時顯示「即時 LLM」）。換了 model、prompt 或參數就視為新的 query，會再呼叫一次；快取檔損壞時也會改為即時呼叫。要每次都即時呼叫，在 `config.local.toml` 的 `[demo]` 加上 `llm_reuse_cache = false`（[D-43](docs/specs/DECISIONS.md#決策紀錄)）。免費額度的數字見[成員 B 的 T05 計畫 §0](plans/.done.T05-qe.md#0-決策摘要與待定事項)。demo 快取不會進入任何評估（[CONTRACTS §9-7](docs/specs/CONTRACTS.md#9-技術注意事項)）。即時呼叫失敗或逾時，只有 LLM 欄顯示錯誤；`llm_timeout_s` 為單次連線的逾時，SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。WANDS query 一律不即時呼叫。
 
 ### 新 clone 的 repo：取得擴展檔
 

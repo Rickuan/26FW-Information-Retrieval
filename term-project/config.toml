@@ -87,6 +87,7 @@ llm = "mock"                            # 自由輸入的 LLM：mock（固定回
 llm_mock_responses = "fixtures/llm/mock_responses.json"
 llm_timeout_s = 5                       # 即時 LLM 單次連線的逾時（秒）；SDK 失敗時會自動重試 2 次，設為 5 秒時最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）；失敗或逾時只影響 LLM 欄、不寫入任何快取
 llm_demo_cache_dir = "output/cache/llm_demo"   # 即時 LLM 只寫這裡（CONTRACTS §9-7；必須含 llm_demo 層）
+llm_reuse_cache = true                  # 自由輸入先查 demo 快取（同 model／prompt／參數的 query 只呼叫一次 API）；false → 每次都即時呼叫
 llm_prompt = "src/prompts/v1_qe_expand.txt"    # live 模式的 prompt（B 的 v1）
 
 [verify]                                # T02-06 Pyserini 比對（D-15）：WANDS 480 個 query 的平均值；未達只標示、不當成失敗

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from qe_ir import api
-from qe_ir.config import Config
+from qe_ir.config import Config, ConfigError
 
 if TYPE_CHECKING:  # 只供型別標註；web.py 在執行期匯入本模組，避免循環匯入
     from qe_ir.web import DemoSettings
@@ -182,7 +182,9 @@ class FakeB:
 
     @staticmethod
     def load_prompt(path: Path | str) -> tuple[str, str]:
-        raise RuntimeError('qe_impl = "fake" 不讀 prompt 檔')
+        """live 模式先讀 prompt（查 demo 快取需要），所以這裡就要回報「沒有即時 LLM」。"""
+        raise RuntimeError('qe_impl = "fake" 沒有即時 LLM（不讀 prompt 檔）；請改用 [demo] llm = "mock"，'
+                           '或待 B merge 後改 qe_impl = "b"')
 
     @staticmethod
     def expand_query_live_for_demo(query: str, client: Any, *, model: str, prompt_template: str,
@@ -201,12 +203,33 @@ class FakeB:
             raise ValueError(f"demo 即時 LLM 只能寫入含 {DEMO_CACHE_MARKER!r} 的目錄：{cache_dir}")
         prompt = _render_prompt(prompt_template, query)
         raw = client.generate(model, prompt, params).text
-        payload = {"model": model, "params": dict(params or {}), "prompt": prompt}
-        key = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        payload, key = FakeB._cache_entry(model, prompt, params)
         cache_dir.mkdir(parents=True, exist_ok=True)
         (cache_dir / f"{key}.json").write_text(json.dumps(
             {**payload, "key": key, "text": raw, "ts": datetime.now(timezone.utc).isoformat(timespec="seconds")},
             ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        return FakeB._record(query, raw, model=model, params=params, prompt_ver=prompt_ver)
+
+    @staticmethod
+    def load_demo_cache(query: str, *, model: str, prompt_template: str, demo_cache_dir: Path | str,
+                        prompt_ver: str = "v1", params: dict[str, Any] | None = None,
+                        **_ignored: Any) -> dict[str, Any] | None:
+        """同 `RealB.load_demo_cache`：以與上方寫入相同的 key 讀 demo 快取，命中回傳紀錄，未命中回傳 None。"""
+        _, key = FakeB._cache_entry(model, _render_prompt(prompt_template, query), params)
+        path = Path(demo_cache_dir) / f"{key}.json"
+        if not path.is_file():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))["text"]
+        return FakeB._record(query, raw, model=model, params=params, prompt_ver=prompt_ver)
+
+    @staticmethod
+    def _cache_entry(model: str, prompt: str, params: dict[str, Any] | None) -> tuple[dict[str, Any], str]:
+        """同 B 的 `llm.cache_key`：key = sha256(model, prompt, params)。"""
+        payload = {"model": model, "params": dict(params or {}), "prompt": prompt}
+        return payload, hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _record(query: str, raw: str, *, model: str, params: dict[str, Any] | None, prompt_ver: str) -> dict[str, Any]:
         return {"qid": None, "query": query, "method": "llm",
                 "orig": normalize_dist(dict(Counter(api.analyze(query)))),
                 "expansion": normalize_dist(dict(Counter(api.analyze(raw)))), "raw": raw,
@@ -269,6 +292,28 @@ class RealB:
 
         return expand_query_live_for_demo(query, client, **kwargs)
 
+    @staticmethod
+    def load_demo_cache(query: str, *, model: str, prompt_template: str, demo_cache_dir: Path | str,
+                        prompt_ver: str = "v1", params: dict[str, Any] | None = None,
+                        keywords_weight: float = 0.6, top_n: int | None = None,
+                        **_ignored: Any) -> dict[str, Any] | None:
+        """讀 B 的 `expand_query_live_for_demo` 寫入的 demo 快取；參數同該函式（多餘的如 max_retries 忽略）。
+
+        key 與讀取都用 B 的函式（`render_prompt` → `cache_key(model, prompt, params)` → `DiskCache.get`），
+        紀錄用 B 的 `build_expansion_record`（與即時呼叫相同的後處理）；未命中回傳 None。
+        只供 demo 的自由輸入使用；評估流程不經過這裡（B 的評估路徑另以 `ensure_not_demo_cache` 擋 llm_demo）。
+        """
+        from qe_ir.llm import DiskCache, build_expansion_record, cache_key, render_prompt
+
+        params_dict = dict(params or {})
+        key = cache_key(model, render_prompt(prompt_template, query), params_dict)
+        cached = DiskCache(demo_cache_dir, allow_demo=True).get(key)
+        if cached is None:
+            return None
+        return build_expansion_record(None, query, cached.text, model=model, prompt_ver=prompt_ver,
+                                      keywords_weight=keywords_weight,
+                                      params={**params_dict, "keywords_weight": keywords_weight}, top_n=top_n)
+
 
 @dataclass(frozen=True)
 class Expansion:
@@ -312,6 +357,10 @@ class QEAdapter:
         self.demo_cache_dir = cfg.path("demo", "llm_demo_cache_dir")
         if DEMO_CACHE_MARKER not in self.demo_cache_dir.parts:
             raise ValueError(f"[demo].llm_demo_cache_dir 必須含 {DEMO_CACHE_MARKER!r} 層：{self.demo_cache_dir}")
+        # 自由輸入先查 demo 快取（同一個 query 只呼叫一次 API）；false → 每次都即時呼叫
+        self.reuse_cache = cfg.get("demo", "llm_reuse_cache", True)
+        if not isinstance(self.reuse_cache, bool):
+            raise ConfigError(f"[demo].llm_reuse_cache 必須是 true／false，實際為 {self.reuse_cache!r}")
 
     def _display_path(self, method: str) -> str:
         path = self.paths[method]
@@ -360,11 +409,18 @@ class QEAdapter:
         orig, expansion = self._rocchio.expand(text)
         return Expansion(orig, expansion, "即時（stub：expansion = orig）" if self.settings.qe_impl == "fake" else "即時")
 
-    def llm_source(self) -> str:
+    def llm_source(self, cached: bool = False) -> str:
+        suffix = "（Mock LLM）" if self.settings.llm == "mock" else ""
+        if cached:
+            return "demo 快取" + suffix
         return "即時（Mock LLM）" if self.settings.llm == "mock" else "即時 LLM"
 
     def llm(self, text: str, qid: str | None) -> Expansion:
-        """WANDS query → 擴展檔（來自正式快取），沒有紀錄則該欄錯誤；自由輸入 → 即時 LLM。
+        """WANDS query → 擴展檔（來自正式快取），沒有紀錄則該欄錯誤；自由輸入 → demo 快取，未命中才即時 LLM。
+
+        `[demo] llm_reuse_cache = true`（預設）時，自由輸入先以與 B 相同的 key（model、prompt、params）查
+        `llm_demo_cache_dir`：命中直接使用（來源「demo 快取」），快取檔損壞或讀不出來視同未命中；
+        未命中才呼叫 B 的 `expand_query_live_for_demo`（成功才寫入 demo 快取）。
 
         即時呼叫的任何失敗（缺 key、逾時、網路、格式）都轉成 LiveLLMError，由查詢服務只標記 LLM 欄。
         WANDS query（有 qid）在擴展檔中沒有紀錄時（檔案不存在或沒有這個 query），不論 mock／live 都不改為
@@ -376,10 +432,21 @@ class QEAdapter:
         if qid is not None:
             raise MissingExpansionError(self.missing_llm_message(qid, text))
         try:
-            rec = self.b.expand_query_live_for_demo(text, self._client(), **self._llm_kwargs())
+            kwargs = self._llm_kwargs()
+            cached = self._from_demo_cache(text, kwargs) if self.reuse_cache else None
+            if cached is not None:
+                return Expansion(dict(cached["orig"]), dict(cached["expansion"]), self.llm_source(cached=True))
+            rec = self.b.expand_query_live_for_demo(text, self._client(), **kwargs)
         except Exception as exc:  # noqa: BLE001 - 即時 LLM 的任何失敗都只影響 LLM 欄
             raise describe_failure(exc, self._secrets) from None
         return Expansion(dict(rec["orig"]), dict(rec["expansion"]), self.llm_source())
+
+    def _from_demo_cache(self, text: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
+        """demo 快取命中 → 紀錄；未命中，或快取檔損壞／讀不出來（任何例外）→ None（改為即時呼叫）。"""
+        try:
+            return self.b.load_demo_cache(text, **kwargs)
+        except Exception:  # noqa: BLE001 - 快取壞掉不能讓 demo 出錯
+            return None
 
     def _client(self) -> Any:
         if self._llm_client is None:
