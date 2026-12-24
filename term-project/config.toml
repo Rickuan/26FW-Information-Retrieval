@@ -1,7 +1,7 @@
 # 共用設定（進版控）；CONTRACTS §1、§11。
 # 各區段由使用該區段的模組負責人維護：[eval] 歸成員 B（T06-01），[[experiments]] 歸成員 A。
 # 路徑一律相對於 term-project/。本機覆寫請複製 config.local.toml.example。
-# 新增必要鍵時，同步登記於 src/qe_ir/config.py 的 SCHEMA。
+# 新增必要鍵時，同步登記於 src/qe_ir/core/config.py 的 SCHEMA。
 
 [data]
 dataset = "wands"

@@ -1,7 +1,7 @@
 # 引擎介面（API）
 
 > 給成員 B：Rocchio、RM3、LLM 後處理、composer、評估與分析只透過本文件的介面存取索引與文字處理（CONTRACTS §5）。規格以 [CONTRACTS](CONTRACTS.md) 為準；本文件說明怎麼呼叫。
-> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。兩者實作本文件的全部介面（四個 model、`explain`、`doc`），通過同一組契約測試（`qe_ir.testing.EngineContract`），fixture 上分數一致（誤差 ≤ 1e-6）；換引擎時呼叫端不用改。
+> 提供兩種引擎，介面相同：fixture 上的 **stub 引擎**（T00-03，暴力法參考實作）與**正式引擎** `open_engine("index")`（T02-03 起；D-33）。兩者實作本文件的全部介面（四個 model、`explain`、`doc`），通過同一組契約測試（`qe_ir.core.testing.EngineContract`），fixture 上分數一致（誤差 ≤ 1e-6）；換引擎時呼叫端不用改。
 
 ## 快速開始
 
@@ -42,7 +42,7 @@ engine.doc("3")["name"]                     # 'red velvet sofa'（原始欄位�
 | 商品原始欄位（僅供顯示） | `engine.doc(docid)` | — |
 | 引擎的 analyzer 版本 | `engine.analyzer_ver` | — |
 
-常數（`qe_ir.api`）：`MODELS = ("vsm", "bm25", "bm25f_a", "bm25f_b")`；`FIELDS = ("name", "class", "category", "description", "features")`；`ALL_FIELDS = FIELDS + ("contents",)`；`SCORE_DECIMALS = 6`。
+常數（`qe_ir.core.api`）：`MODELS = ("vsm", "bm25", "bm25f_a", "bm25f_b")`；`FIELDS = ("name", "class", "category", "description", "features")`；`ALL_FIELDS = FIELDS + ("contents",)`；`SCORE_DECIMALS = 6`。
 
 ## `api.analyze(text: str) -> list[str]`
 
@@ -53,7 +53,7 @@ engine.doc("3")["name"]                     # 'red velvet sofa'（原始欄位�
   - Rocchio／RM3 的擴展詞取自 `doc_vector`／`collection_stats`，本身就是索引詞，**直接使用**，不要再過 `analyze()`。
   - LLM 擴展詞：對 LLM 的原始輸出（`raw`）呼叫一次 `analyze()`。
   - UI 高亮：對商品原文呼叫 `analyze()`，再和 query 的詞比對；不要反過來分析詞。
-- 規則（D-10，細節見 `src/qe_ir/analyze.py` docstring）：去重音（`décor` → `decor`）、轉小寫；英寸與英尺的各種寫法正規化為 `inch`、`foot`（`36"`、`36 ''`、`36 in`、`36 inches` → `36 inch`；`5'`、`5 ft.`、`6 feet` → `foot`；`3 in 1` 的 `in` 不轉換）；黏在一起的 `18x18`、`7qt` 拆開，型號（`e12`、`w003096809`）不拆；小數 `72.5` 與分數 `3/4` 為單一 token，連字號、`/`、`|`、`:` 為分隔；nltk 英文停用詞；Porter stemming。例：`'fawkes 36" blue vanity'` → `['fawk', '36', 'inch', 'blue', 'vaniti']`。
+- 規則（D-10，細節見 `src/qe_ir/engine/analyze.py` docstring）：去重音（`décor` → `decor`）、轉小寫；英寸與英尺的各種寫法正規化為 `inch`、`foot`（`36"`、`36 ''`、`36 in`、`36 inches` → `36 inch`；`5'`、`5 ft.`、`6 feet` → `foot`；`3 in 1` 的 `in` 不轉換）；黏在一起的 `18x18`、`7qt` 拆開，型號（`e12`、`w003096809`）不拆；小數 `72.5` 與分數 `3/4` 為單一 token，連字號、`/`、`|`、`:` 為分隔；nltk 英文停用詞；Porter stemming。例：`'fawkes 36" blue vanity'` → `['fawk', '36', 'inch', 'blue', 'vaniti']`。
 - 設定在 `config.toml` 的 `[analyze]`（`stemming`、`stopwords`、`units`）；設定或規則一改，`analyzer_ver` 就改變。
 - nltk 停用詞資料不存在時會自動下載一次；離線無法下載時 raise `RuntimeError`，請執行 `uv run python -m nltk.downloader stopwords`。
 
@@ -65,7 +65,7 @@ engine.doc("3")["name"]                     # 'red velvet sofa'（原始欄位�
 - `corpus_path`：corpus.jsonl（CONTRACTS §2 格式）。
   - `"stub"`：`None` 時用 fixture 的 `processed/corpus.jsonl`。
   - `"index"`：`None` 時**載入磁碟上的索引** `[index] dir/{dataset}/{analyzer_ver}/`（不存在時 raise `FileNotFoundError`，請先執行 `uv run python src/main.py index build`）；有給時在記憶體中由該 corpus 建索引（測試、fixture 用，不寫入磁碟）。
-- `cfg`：`qe_ir.config.Config`；`None` 時讀 `config.toml`（加上 `config.local.toml` 覆寫）。k1、b、欄位權重取自 `[rank]`；analyzer 取自 `[analyze]`。
+- `cfg`：`qe_ir.core.config.Config`；`None` 時讀 `config.toml`（加上 `config.local.toml` 覆寫）。k1、b、欄位權重取自 `[rank]`；analyzer 取自 `[analyze]`。
 
 stub 每次查詢都會掃過全部文件，只適用於 fixture 規模，不要拿它跑 WANDS；WANDS 請用 `open_engine("index")`（載入約 0.3 s）。
 
@@ -151,7 +151,7 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 - 文件不含任何 query 詞時：`score == 0.0`、`items == ()`。未知 docid → `KeyError`；未知 model 或不合法的 query → `ValueError`（同 `search`）。
 - `items` 依詞（字串）排序，同一詞內依欄位順序（`FIELDS`）；stub 與正式引擎的拆解逐項相同。正式引擎的拆解以純 Python 逐項重算，不依賴檢索用的向量化計算。
 
-## 測試 helper（`qe_ir.testing`）
+## 測試 helper（`qe_ir.core.testing`）
 
 | 函式 | 說明 |
 |---|---|
@@ -165,7 +165,7 @@ RM3 的平滑與 Rocchio 的 idf 請用這裡的數字，不要自己掃 corpus�
 
 fixture 的內容見 [fixtures/README.md](../../fixtures/README.md)。
 
-## Run 檔（`qe_ir.runs`，T00-04）
+## Run 檔（`qe_ir.experiments.runs`，T00-04）
 
 產生 run 時請用這裡的函式，格式與排序才會一致（CONTRACTS §2、§4、§5）：
 

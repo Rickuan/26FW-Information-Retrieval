@@ -17,18 +17,18 @@ import sys
 
 # 子命令 → (模組, 負責人)
 COMMANDS: dict[str, tuple[str, str]] = {
-    "env": ("qe_ir.env", "A"),
-    "data": ("qe_ir.data", "A"),
-    "index": ("qe_ir.index", "A"),
-    "run": ("qe_ir.runs", "A"),
-    "verify": ("qe_ir.verify", "A"),
-    "rank-report": ("qe_ir.rank_experiments", "A"),
-    "demo": ("qe_ir.web", "A"),
-    "reproduce": ("qe_ir.reproduce", "A"),
-    "qe": ("qe_ir.qe", "B"),
-    "eval": ("qe_ir.evaluate", "B"),
-    "analysis": ("qe_ir.analysis", "B"),
-    "figures": ("qe_ir.plots", "B"),
+    "env": ("qe_ir.core.env", "A"),
+    "data": ("qe_ir.data.wands", "A"),
+    "index": ("qe_ir.engine.index", "A"),
+    "run": ("qe_ir.experiments.runs", "A"),
+    "verify": ("qe_ir.experiments.verify", "A"),
+    "rank-report": ("qe_ir.experiments.rank_experiments", "A"),
+    "demo": ("qe_ir.demo.web", "A"),
+    "reproduce": ("qe_ir.experiments.reproduce", "A"),
+    "qe": ("qe_ir.expansion.qe", "B"),
+    "eval": ("qe_ir.evaluation.evaluate", "B"),
+    "analysis": ("qe_ir.evaluation.analysis", "B"),
+    "figures": ("qe_ir.evaluation.plots", "B"),
 }
 
 NOT_IMPLEMENTED = 2

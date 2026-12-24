@@ -72,35 +72,35 @@
 
 ### 必做
 
-proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；Rocchio、RM3、LLM-QE；nDCG@10、Recall@100、MAP、judged@10 與顯著性檢定；逐 query 贏/輸/平、分組（短 vs. 長等）、案例研究；Web demo（輸入 query，依 config 欄位清單並排，預設三欄：BM25／BM25F-b〔欄內切換〕、Rocchio、LLM，含跨欄名次、WANDS query 下拉選單、標註與各欄 nDCG@10、即時 LLM）；報告、簡報、重現流程。即三個 TASKS 檔中「必做」段的全部 task。
+proposal 明確承諾的所有內容：四種排序模型與 Pyserini 驗證；Rocchio、RM3、LLM-QE；nDCG@10、Recall@100、MAP、judged@10 與顯著性檢定；逐 query 贏/輸/平、分組（短 vs. 長等）、案例研究；Web demo（輸入 query，依 config 欄位清單並排，預設三欄：BM25／BM25F-b〔欄內切換〕、Rocchio／RM3〔欄內切換，D-45〕、LLM，含跨欄名次、WANDS query 下拉選單、標註與各欄 nDCG@10、即時 LLM）；報告、簡報、重現流程。即三個 TASKS 檔中「必做」段的全部 task。
 
 ### 加分（依優先順序；時間不足時從尾端開始刪）
 
-| # | ID | 項目 | 負責 |
-|---|---|---|---|
-| | **第一層：直接回應 proposal 的 possible issues 或 If time allows** | | |
+| # | ID | 項目 | 負責 | 狀態 |
+|---|---|---|---|---|
+| | **第一層：直接回應 proposal 的 possible issues 或 If time allows** | | | |
 | 1 | T06-05 | Condensed-list 評估（未標註文件） | B |
 | 2 | T07-05 | 擴展詞命中率（query drift） | B |
 | 3 | T07-06 | 逐 query oracle 上限 | B |
 | 4 | T07-07 | 規則式選擇性擴展 | B |
-| | **第二層：成員 A 的排序實驗** | | |
-| 5 | T04-03 | 實驗網格執行器 | A |
-| 6 | T04-04 | 效率（索引大小、建索引時間、延遲） | A |
-| 7 | T04-05 | 欄位消融 | A |
-| 8 | ~~T04-06~~ | ~~5-fold CV（欄位權重）~~ 放棄（2026-12-23） | A |
-| 9 | ~~T04-07~~ | ~~Stemming 消融~~ 放棄（2026-12-23） | A |
+| | **第二層：成員 A 的排序實驗** | | | |
+| 5 | T04-03 | 實驗網格執行器 | A | ✅（`run --grid`；[T04 計畫](../plans/.done.T04-experiments.md)） |
+| 6 | T04-04 | 效率（索引大小、建索引時間、延遲） | A | ✅（[efficiency](reports/efficiency.md)、D-06） |
+| 7 | T04-05 | 欄位消融 | A | ✅（[rank_ablation](reports/rank_ablation.md)） |
+| 8 | ~~T04-06~~ | ~~5-fold CV（欄位權重）~~ | A | ❌ 放棄（2026-12-23，D-38） |
+| 9 | ~~T04-07~~ | ~~Stemming 消融~~ | A | ❌ 放棄（2026-12-23，D-38） |
 | 10 | T05-12 | QE 疊在 BM25F 上（⏳ 待共同確認，D-22） | B |
-| | **第三層：demo 加分功能與參數敏感度** | | |
-| 11 | ~~T03-02~~ | 已併入必做 T03-01（2026-12-22） | A |
+| | **第三層：demo 加分功能與參數敏感度** | | | |
+| 11 | ~~T03-02~~ | WANDS query 下拉選單、標註與各欄 nDCG@10 | A | ✅ 併入必做 T03-01（2026-12-22） |
 | 12 | T05-09 | λ 敏感度 | B |
-| 13 | T03-03 | Demo：原 query 詞與擴展詞高亮並列出權重 | A |
-| 14 | T03-04 | Demo：`explain()` 分數拆解 | A |
-| 15 | T04-08 | BM25F-a 的 k1 敏感度（2026-12-23 縮小範圍）✅ 完成（2026-12-23，D-39） | A |
+| 13 | T03-03 | Demo：原 query 詞與擴展詞高亮並列出權重 | A | ✅（[T03 計畫](../plans/.done.T03-demo.md)） |
+| 14 | T03-04 | Demo：`explain()` 分數拆解 | A | ✅（[T03 計畫](../plans/.done.T03-demo.md)） |
+| 15 | T04-08 | BM25F-a 的 k1 敏感度（2026-12-23 縮小範圍） | A | ✅（D-39、[k1_sensitivity](reports/k1_sensitivity.md)） |
 | 16 | T05-10 | RM3 參數敏感度 | B |
 | 17 | T05-11 | Rocchio 參數敏感度 | B |
-| 18 | T03-05 | Demo：BM25F 欄或切換（由 T03-01 欄位清單涵蓋） | A |
-| 19 | ~~T03-06~~ | ~~Demo：查詢延遲顯示~~ 放棄（2026-12-23） | A |
-| | **第四層：其餘** | | |
+| 18 | T03-05 | Demo：BM25F 欄或切換 | A | ✅（由 T03-01 欄位清單涵蓋） |
+| 19 | ~~T03-06~~ | ~~Demo：查詢延遲顯示~~ | A | ❌ 放棄（2026-12-23，D-38） |
+| | **第四層：其餘** | | | |
 | 20 | T05-13 | Prompt 變體 + 擴展組成消融 | B |
 | 21 | T05-14 | LLM-QE + RM3 疊加 | B |
 | 22 | T05-15 | Pyserini RM3 交叉驗證 | B |

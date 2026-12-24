@@ -78,7 +78,7 @@ engine.search_text("wall clock", "bm25", k=10)
 ### 6. 跑測試
 
 ```sh
-for t in src/*.test.py src/qe_ir/*.test.py; do uv run python "$t" || break; done
+for t in src/*.test.py src/qe_ir/*/*.test.py; do uv run python "$t" || break; done
 ```
 
 測試只用 `fixtures/`，不需要第 2～5 步的資料。沒有安裝 verify 分組時，需要 Pyserini 的測試會顯示 skipped。
@@ -226,5 +226,5 @@ uv run python src/main.py --help
 unittest；測試檔 `[filename].test.py` 與被測模組放在同一目錄，逐檔執行（CONTRACTS §1.2）：
 
 ```sh
-for t in src/*.test.py src/qe_ir/*.test.py; do uv run python "$t" || break; done
+for t in src/*.test.py src/qe_ir/*/*.test.py; do uv run python "$t" || break; done
 ```
