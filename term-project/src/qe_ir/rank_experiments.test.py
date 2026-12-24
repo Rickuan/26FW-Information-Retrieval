@@ -612,5 +612,90 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(rx.run(args), 2)
 
 
+
+def _write_meta_run(cfg, runs_dir: Path, name: str, res) -> None:
+    """以 wands 名稱寫一個 run 與 meta（commit 全 0，供檢查報告不含 git hash）。"""
+    path = runs_mod.write_run(runs_mod.run_path(runs_dir, name), res, name, 1000)
+    meta = runs_mod.build_meta(name, dict(cfg.data), 42, "a2-test", inputs=[], root=cfg.root,
+                               extra={"model": name.split("__")[1]}, git={"commit": "0" * 40, "dirty": False})
+    runs_mod.write_meta(path, meta)
+
+
+class DocsReportTest(unittest.TestCase):
+    """models／ablation／efficiency：未指定 --out-dir 時另寫 [paths] 的 docs 報告（比照 results）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = test_config()
+
+    def _cfg(self, tmp: Path, **paths):
+        return _with(self.cfg, paths={"runs_dir": str(tmp / "runs"), **paths},
+                     data={"processed_dir": "fixtures/processed"}, eval={"eval_dir": str(tmp / "eval")})
+
+    def _run(self, cfg, args) -> None:
+        with mock.patch("qe_ir.config.load_config", return_value=cfg), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rx.run(args), 0)
+
+    def test_models_writes_docs_report_without_git(self) -> None:
+        results, _, _ = rx.fixture_runs(self.cfg)
+        by_model = {n.split("__")[1]: r for n, r in results.items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for name in rx.model_runs(self.cfg):
+                _write_meta_run(self.cfg, tmp / "runs", name, by_model[name.split("__")[1]])
+            report = tmp / "docs" / "rank_models.md"
+            cfg = self._cfg(tmp, models_report=str(report))
+            self._run(cfg, argparse.Namespace(action="models", fixture=False, runs=None, baseline=None, out_dir=None))
+            md = (tmp / "eval" / "tables" / "rank_models.md").read_text(encoding="utf-8")
+            self.assertEqual(report.read_text(encoding="utf-8"), md)
+            report.unlink()  # 指定 --out-dir 時只寫那裡
+            self._run(cfg, argparse.Namespace(action="models", fixture=False, runs=None, baseline=None,
+                                              out_dir=tmp / "other"))
+            self.assertFalse(report.exists())
+        self.assertNotIn("git", md)
+        self.assertIn("a2-test", md)
+
+    def test_ablation_writes_docs_report_without_git(self) -> None:
+        full_res, _, _ = rx.fixture_runs(self.cfg)
+        abl, _, _, _ = rx.fixture_ablation(self.cfg)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            weights = self.cfg.get("rank", "field_weights")
+            for m in rx.ABLATION_MODELS:
+                name = rx.full_run_name("wands", m, weights)
+                _write_meta_run(self.cfg, tmp / "runs", name, full_res[name.replace("wands__", "fixture__", 1)])
+            for e in rx.ablation_experiments(self.cfg):
+                fx = e["run_name"].replace("wands__", "fixture__", 1)
+                _write_meta_run(self.cfg, tmp / "runs", e["run_name"], abl[e["model"]][fx])
+            report = tmp / "docs" / "rank_ablation.md"
+            self._run(self._cfg(tmp, ablation_report=str(report)),
+                      argparse.Namespace(action="ablation", fixture=False, out_dir=None))
+            md = (tmp / "eval" / "tables" / "rank_ablation.md").read_text(encoding="utf-8")
+            self.assertEqual(report.read_text(encoding="utf-8"), md)
+        self.assertNotIn("git", md)
+        self.assertIn("a2-test", md)
+
+    def test_efficiency_writes_docs_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            report = tmp / "docs" / "efficiency.md"
+            self._run(self._cfg(tmp, efficiency_report=str(report)),
+                      argparse.Namespace(action="efficiency", fixture=False, repeats=1, out_dir=None))
+            md = (tmp / "eval" / "tables" / "efficiency.md").read_text(encoding="utf-8")
+            self.assertEqual(report.read_text(encoding="utf-8"), md)
+            self.assertTrue((tmp / "eval" / "efficiency.csv").is_file())
+
+    def test_fixture_with_out_dir_skips_docs_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            cfg = self._cfg(tmp, models_report=str(tmp / "m.md"), ablation_report=str(tmp / "a.md"),
+                            efficiency_report=str(tmp / "e.md"))
+            self._run(cfg, argparse.Namespace(action="models", fixture=True, runs=None, baseline=None,
+                                              out_dir=tmp / "o"))
+            self._run(cfg, argparse.Namespace(action="ablation", fixture=True, out_dir=tmp / "o"))
+            self._run(cfg, argparse.Namespace(action="efficiency", fixture=True, repeats=1, out_dir=tmp / "o"))
+            self.assertFalse(any((tmp / n).exists() for n in ("m.md", "a.md", "e.md")))
+
+
 if __name__ == "__main__":
     unittest.main()

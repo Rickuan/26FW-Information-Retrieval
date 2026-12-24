@@ -122,6 +122,10 @@ runs_dir = "output/runs"
 experiments_report = "docs/reports/experiments.md"   # T04-02 實驗登錄表（由 rank-report registry 產生）
 k1_sweep_report = "docs/reports/k1_sensitivity.md"   # T04-08 k1 敏感度報告（由 rank-report k1-sweep 產生）
 results_report = "docs/reports/results.md"          # T08-03 結果總表（由 rank-report results 產生，進版控；D-41）
+models_report = "docs/reports/rank_models.md"       # T04-01 排序模型比較表（由 rank-report models 產生，進版控）
+ablation_report = "docs/reports/rank_ablation.md"   # T04-05 欄位消融表（由 rank-report ablation 產生，進版控）
+efficiency_report = "docs/reports/efficiency.md"    # T04-04 效率（由 rank-report efficiency 產生，進版控；數字隨機器與負載變動）
+ranking_summary_report = "docs/reports/ranking_summary.md"  # 排序實驗摘要（由 rank-report summary 讀上列報表的結果產生，進版控）
 
 [output]
 depth = 1000
