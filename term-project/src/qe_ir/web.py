@@ -28,17 +28,17 @@ from typing import Any
 
 from qe_ir import api
 from qe_ir.config import CONFIG_PATH, LOCAL_CONFIG_PATH, Config, ConfigError, load_config
-from qe_ir.demo_qe import QE_COLUMNS, LiveLLMError, QEAdapter, normalize_query
+from qe_ir.demo_qe import PRF_COLUMNS, QE_COLUMNS, LiveLLMError, QEAdapter, normalize_query
 
 HELP = "Web demo（Streamlit）：同一個 query 在多個排序／QE 方法下的結果並排比較"
 
 COLUMN_LABELS = {"vsm": "VSM", "bm25": "BM25", "bm25f_a": "BM25F-a", "bm25f_b": "BM25F-b",
-                 "rocchio": "Rocchio", "llm": "LLM"}
+                 "rocchio": "Rocchio", "rm3": "RM3", "llm": "LLM"}
 ENGINES = ("stub", "index")
 QE_IMPLS = ("fake", "b")
 LLM_MODES = ("mock", "live")
 QE_MODEL = "bm25"     # QE 欄的計分模型（與 baseline 對齊）
-FAILED = ("error", "timeout", "missing")  # ColumnResult.status：該欄失敗（目前只有 LLM 欄會失敗）
+FAILED = ("error", "timeout", "missing", "config")  # ColumnResult.status：該欄失敗（目前只有 LLM 欄會失敗）
 ORIG_COLOR, EXPANSION_COLOR = "blue", "orange"  # 原 query 詞／擴展詞（T03-03）
 UNJUDGED = "未標註"
 LABEL_DOTS = {"Exact": "🟢", "Partial": "🟠", "Irrelevant": "🔴", UNJUDGED: "⚪"}  # 卡片標題前的標註圓點
@@ -85,10 +85,19 @@ def load_settings(cfg: Config) -> DemoSettings:
     return DemoSettings(engine, columns, top_k, int(cfg.get("demo", "port")), qe_impl, llm, float(timeout))
 
 
-def _parse_columns(raw: Any) -> tuple[tuple[str, ...], ...]:
-    """`[demo] columns`：每個元素是一欄。字串＝單一方法；字串清單＝同一欄內可切換的排序模型（第一個為預設）。
+COLUMN_KINDS = {"model": "排序模型", "prf": "偽相關回饋（PRF）", "llm": "LLM"}  # 欄內下拉選單的標題
 
-    方法：api.MODELS（不加 QE）或 rocchio／llm（固定以 bm25 計分，不能放進可切換的欄）；全部不得重複。
+
+def column_kind(name: str) -> str:
+    """方法的類別：model（排序模型）／prf（rocchio、rm3）／llm；可切換的欄只能放同一類。"""
+    return "prf" if name in PRF_COLUMNS else "llm" if name == "llm" else "model"
+
+
+def _parse_columns(raw: Any) -> tuple[tuple[str, ...], ...]:
+    """`[demo] columns`：每個元素是一欄。字串＝單一方法；字串清單＝同一欄內可切換的方法（第一個為預設）。
+
+    方法：api.MODELS（不加 QE）、PRF（rocchio／rm3）或 llm（QE 欄固定以 bm25 計分）；全部不得重複。
+    同一欄只能放同一類的方法（見 `column_kind`：排序模型一類、PRF 一類）；llm 只能單獨一欄。
     """
     known = api.MODELS + QE_COLUMNS
     if not isinstance(raw, list) or not raw:
@@ -101,8 +110,10 @@ def _parse_columns(raw: Any) -> tuple[tuple[str, ...], ...]:
         unknown = [n for n in names if n not in known]
         if unknown:
             raise ConfigError(f"[demo].columns 有未知的方法 {unknown}；可用：{', '.join(known)}")
-        if len(names) > 1 and any(n in QE_COLUMNS for n in names):
-            raise ConfigError(f"[demo].columns 中可切換的欄只能放排序模型（rocchio／llm 固定以 bm25 計分）：{item!r}")
+        if len(names) > 1 and len({column_kind(n) for n in names}) > 1:
+            raise ConfigError(f"[demo].columns 中可切換的欄只能放同一類的方法（排序模型一類、rocchio／rm3 一類）：{item!r}")
+        if len(names) > 1 and "llm" in names:
+            raise ConfigError(f"[demo].columns 中 llm 只能單獨一欄：{item!r}")
         columns.append(tuple(names))
     flat = [n for c in columns for n in c]
     if len(set(flat)) != len(flat):
@@ -123,7 +134,8 @@ class ColumnResult:
     """一欄的結果：`ranked` 為完整名次（最多 `[output] depth` 筆），畫面只顯示前 top_k 筆。
 
     status：ok（有結果或零結果）、error／timeout（即時 LLM 失敗，可重試）、missing（WANDS query 沒有擴展檔紀錄，
-    重試無效；`error` 為簡短訊息與取得方式）、pending（尚未實作的欄）。
+    重試無效；`error` 為簡短訊息與取得方式）、config（即時 LLM 的設定問題：缺 API key 或套件，重試無效）、
+    pending（尚未實作的欄）。
     model、query：實際送進 `engine.search` 的計分模型與加權 query，`explain` 用同一組才會加總等於分數。
     """
 
@@ -241,7 +253,7 @@ class SearchService:
             qe: Rocchio／LLM 欄的轉接層；欄位清單含 QE 欄時必須提供。
         """
         if qe is None and any(c in QE_COLUMNS for c in settings.names):
-            raise ValueError("欄位清單含 rocchio／llm 時必須提供 QEAdapter")
+            raise ValueError("欄位清單含 rocchio／rm3／llm 時必須提供 QEAdapter")
         self.qe = qe
         self.engine = engine
         self.depth = depth
@@ -318,15 +330,15 @@ class SearchService:
                 self.explain(r, docid)
 
     def column(self, name: str, text: str, qid: str | None) -> ColumnResult:
-        """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 欄＝轉接層的 (orig, expansion)
-        經 compose(λ) 後以 bm25 計分；LLM 欄失敗時回傳 status = error／timeout／missing（不 raise）。"""
+        """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／rm3／llm 欄＝轉接層的 (orig, expansion)
+        經 compose(λ) 後以 bm25 計分；LLM 欄失敗時回傳 status = error／timeout／missing／config（不 raise）。"""
         if name in api.MODELS:  # 等同 engine.search_text：以 analyze 後的原始 tf 為權重
             query = {t: float(n) for t, n in Counter(api.analyze(text)).items()}
             ranked = tuple(self.engine.search(query, name, k=self.depth)) if query else ()
             return ColumnResult(name, "ok", ranked, model=name, query=query)
         # QE 欄：轉接層取 (orig, expansion) → compose(λ) → 以 bm25 計分（與 baseline 對齊）
-        if name == "rocchio":
-            exp = self.qe.rocchio(text, qid)
+        if name in PRF_COLUMNS:
+            exp = self.qe.prf(name, text, qid)
         else:
             try:
                 exp = self.qe.llm(text, qid)
@@ -397,7 +409,8 @@ def app(overrides: dict[str, Any] | None = None, use_local: bool = True) -> None
     for i, (col, options) in enumerate(zip(containers, settings.columns)):
         with col:
             if len(options) > 1:  # 欄內切換：只換顯示的結果，不重新查詢
-                shown.append(st.selectbox("排序模型", options, key=f"column_{i}", format_func=COLUMN_LABELS.get))
+                shown.append(st.selectbox(COLUMN_KINDS[column_kind(options[0])], options, key=f"column_{i}",
+                                          format_func=COLUMN_LABELS.get))
             else:
                 shown.append(options[0])
     shown_results = {name: results[name] for name in shown}
@@ -457,6 +470,10 @@ def _render_column(st: Any, service: SearchService, results: dict[str, ColumnRes
     if result.status == "missing":  # 缺擴展檔或缺紀錄：重試無效，只說明取得方式（訊息內已含）
         st.error(f"{COLUMN_LABELS[name]} 沒有擴展檔資料：{result.error or ''}", icon="⚠️")
         st.caption("其他欄不受影響。WANDS query 只讀擴展檔（CONTRACTS §9-7）；放好擴展檔後重新啟動 demo。")
+        return
+    if result.status == "config":  # 缺 API key／套件：設定問題，重試無效（訊息內已含設定方式）
+        st.warning(f"{COLUMN_LABELS[name]} 無法即時呼叫：{result.error or ''}", icon="🔑")
+        st.caption("其他欄不受影響。這是設定問題，重試無效；設定完成後重新啟動 demo。")
         return
     if result.status in FAILED:
         what = "逾時" if result.status == "timeout" else "失敗"

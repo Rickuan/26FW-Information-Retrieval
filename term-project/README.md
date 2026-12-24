@@ -14,7 +14,7 @@
 - 選配的 Pyserini 驗證另需 JDK 21（第 7 步）。
 
 ```sh
-uv sync                                  # core + dev（含 ranx）+ web（streamlit）→ .venv/
+uv sync                                  # core + dev（含 ranx）+ web（streamlit、openai）→ .venv/
 uv run python src/main.py env            # 環境檢查：每項 PASS／WARN／FAIL
 ```
 
@@ -122,10 +122,11 @@ uv run python src/main.py reproduce           # 完整流程，約 1.5～2 分�
 
 輸入 query，並排比較各排序模型與 QE 方法的結果（Streamlit，D-29）。
 
-**前置條件**：快速開始第 1～4 步，再產生 Rocchio 擴展檔：
+**前置條件**：快速開始第 1～4 步，再產生 Rocchio 與 RM3 擴展檔：
 
 ```sh
 uv run python src/main.py qe rocchio     # → output/expansions/rocchio__d10_t20.jsonl（不呼叫 API）
+uv run python src/main.py qe rm3         # → output/expansions/rm3__d10_t20.jsonl（不呼叫 API）
 ```
 
 **啟動**：
@@ -138,7 +139,10 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 
 **三欄**：
 - **第一欄**：排序模型，欄內下拉切換 BM25／BM25F-b（預設 BM25）。
-- **Rocchio**、**LLM**：QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／即時）與 λ（取自 `[qe]`）。WANDS query 讀擴展檔；自由輸入時，Rocchio 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
+- **第二欄**：偽相關回饋（PRF），欄內下拉切換 Rocchio／RM3（預設 Rocchio）。兩者都把原 query 的前 10 名當成相關文件，從中挑 20 個擴展詞，差別在挑詞的公式：Rocchio 取回饋文件 tf·idf 向量的平均（重視在這幾份文件中常見、在全庫中少見的詞）；RM3 依各文件與 query 的相關程度（BM25 分數）加權，累加詞在文件中的出現比例（相關性模型 `P(w|R)`）。
+- **LLM**：以 LLM 產生的擴展詞。
+- 第二、三欄是 QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／demo 快取／即時）與 λ（取自 `[qe]`：Rocchio 0.6、RM3 0.5、LLM 0.5）。WANDS query 讀擴展檔；自由輸入時，Rocchio、RM3 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
+- 送出時所有方法都會計算，欄內切換只換顯示的結果、不重新查詢；跨欄名次與 nDCG@10 依目前顯示的三欄。
 
 **畫面標示**：
 - 卡片標題前的圓點是 qrels 標註（只有 WANDS query 有）：🟢 Exact、🟠 Partial、🔴 Irrelevant、⚪ 未標註。WANDS query 的各欄另外顯示 nDCG@10。
@@ -149,32 +153,37 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 - `columns`：欄位清單；
 - `top_k`：每欄顯示的卡片數；
 - `port`：網址的埠號；
-- `rocchio_expansion`、`llm_expansion`：擴展檔路徑；
-- `llm`：自由輸入的 LLM，`mock` 或 `live`；
+- `rocchio_expansion`、`rm3_expansion`、`llm_expansion`：擴展檔路徑；
+- `llm`：自由輸入的 LLM，`live`（預設，需要 API key）或 `mock`（fixture 的固定回應，不需要 key）；
+- `llm_reuse_cache`：自由輸入的 LLM 是否重複使用 demo 快取（預設 `true`，見下文）；
 - `llm_timeout_s`：即時 LLM 單次連線的逾時（預設 5 秒）。SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。
 
 本機覆寫寫在 `config.local.toml`（見[環境](#環境)）。
 
-### 即時 LLM（選配）
+### 即時 LLM
 
-預設 `llm = "mock"`，不需要 API key：WANDS query 的 LLM 欄讀擴展檔，自由輸入用 fixture 的固定回應。要試自由輸入的即時 LLM：
+預設 `llm = "live"`（[D-44](docs/specs/DECISIONS.md#決策紀錄)）：
 
-1. 安裝 `llm` 分組：`uv sync --group llm`。
-2. 設定 API key。讀取順序見 [DECISIONS](docs/specs/DECISIONS.md#決策紀錄) 的 D-17（2026-12-19），一般設環境變數 `LLM_API_KEY` 即可。key 不得寫進 `config.toml`。
-3. 在 `config.local.toml` 加上：
-   ```toml
-   [demo]
-   llm = "live"
-   ```
-4. 以 `uv run --group llm python src/main.py demo` 啟動。
+- **WANDS query**：LLM 欄一律讀擴展檔，不呼叫 API。
+- **自由輸入**：先正規化（去除頭尾空白、合併連續空白、轉小寫），所以 `Red Sofa` 與 ` red  sofa ` 視為同一個 query。**第一次送出時呼叫一次 API**，成功的結果寫入 demo 快取 `output/cache/llm_demo/`；之後再送出相同的 query（model、prompt、參數也相同），直接重複使用 demo 快取、不再呼叫 API。LLM 欄的來源顯示「demo 快取」或「即時 LLM」。換了 model、prompt 或參數就視為新的 query，會再呼叫一次；快取檔損壞時也會改為即時呼叫。
 
-自由輸入**每次送出都會呼叫一次 API**，不會讀取先前的結果，免費額度的數字見[成員 B 的 T05 計畫 §0](plans/.done.T05-qe.md#0-決策摘要與待定事項)。結果只寫入 `output/cache/llm_demo/`，不會進入任何評估（[CONTRACTS §9-7](docs/specs/CONTRACTS.md#9-技術注意事項)）。即時呼叫失敗或逾時，只有 LLM 欄顯示錯誤；`llm_timeout_s` 為單次連線的逾時，SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。WANDS query 一律不即時呼叫。
+`openai` 已包含在預設安裝的 `web` 分組，`uv sync` 後即可使用。自由輸入要使用 LLM 擴展，需要設定 API key：讀取順序見 [DECISIONS](docs/specs/DECISIONS.md#決策紀錄) 的 D-17（2026-12-19），一般設環境變數 `LLM_API_KEY` 即可（例如 `export LLM_API_KEY=...` 後再啟動 demo）。key 不得寫進 `config.toml`。
+
+**沒有 API key 時**（或缺少 `openai` 套件），demo 照常啟動：WANDS query 與其他欄不受影響，demo 快取裡已有的自由輸入照常顯示；未查過的自由輸入，LLM 欄顯示「未設定 API key，自由輸入無法使用 LLM 擴展」與設定方式。這是設定問題，重試無效，設定完成後重新啟動 demo。不想設定 key 時，在 `config.local.toml` 加上：
+
+```toml
+[demo]
+llm = "mock"              # 自由輸入改用 fixture 的固定回應
+# llm_reuse_cache = false # 每次都即時呼叫（不重複使用 demo 快取；D-43）
+```
+
+免費額度的數字見[成員 B 的 T05 計畫 §0](plans/.done.T05-qe.md#0-決策摘要與待定事項)。demo 快取不會進入任何評估（[CONTRACTS §9-7](docs/specs/CONTRACTS.md#9-技術注意事項)）。即時呼叫失敗或逾時，只有 LLM 欄顯示錯誤，可以再按一次「搜尋」重試；`llm_timeout_s` 為單次連線的逾時，SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。
 
 ### 新 clone 的 repo：取得擴展檔
 
 `output/` 不進版控。擴展檔的交接方式（D-05）尚未定案，見 [CONTRACTS §1.1](docs/specs/CONTRACTS.md#11-交接產物的版控)。
 
-- **Rocchio**：執行上方的 `qe rocchio`。不執行時，demo 照常啟動，WANDS query 的 Rocchio 欄改為即時計算，終端機會印出提示。
+- **Rocchio**、**RM3**：執行上方的 `qe rocchio`、`qe rm3`。不執行時，demo 照常啟動，WANDS query 的該欄改為即時計算，終端機會印出提示。
 - **LLM**：向成員 B 取得正式快取，放到 `output/cache/llm/`，再執行：
   ```sh
   uv run python src/main.py qe llm-generate --postprocess-only   # 只讀快取，不呼叫 API
@@ -186,7 +195,7 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 所有指令都在 `term-project/` 下執行。
 
 ```sh
-uv sync                      # core + dev + web
+uv sync                      # core + dev + web（含 demo 即時 LLM 用的 openai）
 uv sync --group verify       # 選配：Pyserini 驗證（需要 JDK 21；見快速開始第 7 步）
 uv run python src/main.py env            # 環境檢查（--verify 另檢查 Java、pyserini）
 ```

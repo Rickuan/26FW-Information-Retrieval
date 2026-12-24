@@ -6,10 +6,12 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -23,9 +25,30 @@ DEMO_CACHE = Path(_TMP.name) / "cache" / "llm_demo"  # 測試的 demo 快取（�
 
 
 def stub_config(**overrides):
-    """config.toml（不讀本機覆寫）+ stub 引擎 + 暫存的 demo 快取 + fixture 擴展檔與暫代品 + 指定的 `[demo]` 覆寫。"""
-    return web.demo_config({"engine": "stub", "llm_demo_cache_dir": str(DEMO_CACHE), "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
-                            **overrides}, use_local=False)
+    """config.toml（不讀本機覆寫）+ stub 引擎 + 暫存的 demo 快取 + fixture 擴展檔與暫代品 + 指定的 `[demo]` 覆寫。
+
+    config.toml 的預設是 `llm = "live"`；測試一律明確指定 `llm = "mock"`（要測 live 時另外注入 Mock client）。
+    """
+    return web.demo_config({"engine": "stub", "llm_demo_cache_dir": str(DEMO_CACHE), "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "rm3_expansion": "fixtures/expansions/rm3__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
+                            "llm": "mock", **overrides}, use_local=False)
+
+
+class _NoRealLLMClient:
+    """測試防護：測試一律使用 Mock，任何路徑建立 B 的真實 client（OpenAICompatClient）都直接失敗，絕不呼叫 API。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        raise AssertionError("測試不得建立真實的 LLM client")
+
+
+_GUARD = mock.patch("qe_ir.llm.OpenAICompatClient", _NoRealLLMClient)
+
+
+def setUpModule() -> None:
+    _GUARD.start()
+
+
+def tearDownModule() -> None:
+    _GUARD.stop()
 
 
 class FakeBTest(unittest.TestCase):
@@ -160,7 +183,9 @@ class DemoCacheIsolationTest(unittest.TestCase):
 class QEAdapterTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.service = web.SearchService.from_config(stub_config())
+        tmp = tempfile.TemporaryDirectory()  # 獨立的 demo 快取：其他測試寫入的 "red sofa" 不會讓這裡命中
+        cls.addClassCleanup(tmp.cleanup)
+        cls.service = web.SearchService.from_config(stub_config(llm_demo_cache_dir=str(Path(tmp.name) / "llm_demo")))
         cls.qe = cls.service.qe
 
     def test_wands_query_reads_expansion_file(self) -> None:
@@ -209,6 +234,42 @@ class QEAdapterTest(unittest.TestCase):
                 web.load_settings(stub_config(**override))
 
 
+@unittest.skipUnless(importlib.util.find_spec("qe_ir.prf"), "B 的 prf 尚未 merge 進 main")
+class RM3ColumnTest(unittest.TestCase):
+    """RM3 欄比照 Rocchio：WANDS query 讀擴展檔、自由輸入用 B 的 RM3Expander 即時計算；λ = [qe] lambda_rm3，以 bm25 計分。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = stub_config(qe_impl="b")
+        cls.service = web.SearchService.from_config(cls.cfg)
+
+    def test_wands_query_reads_rm3_file(self) -> None:
+        for rec in load_expansions("rm3"):
+            with self.subTest(qid=rec["qid"]):
+                r = self.service.column("rm3", rec["query"], rec["qid"])
+                self.assertEqual((r.status, r.source, r.model, r.lam, r.lam_from_config), ("ok", "擴展檔", "bm25", 0.5, True))
+                self.assertEqual((r.orig, r.expansion), (rec["orig"], rec["expansion"]))
+                final = demo_qe.RealB.compose(rec["orig"], rec["expansion"], 0.5)
+                self.assertEqual(r.query, final)
+                self.assertEqual(list(r.ranked), self.service.engine.search(final, "bm25", k=1000))
+
+    def test_free_text_matches_b_rm3_expander(self) -> None:
+        from qe_ir.prf import RM3Expander
+
+        expander = RM3Expander.from_config(self.service.engine, self.cfg)
+        for text in ("red velvet sofa", "wall clock", "zzzz"):
+            with self.subTest(text=text):
+                r = self.service.column("rm3", text, None)
+                orig, expansion = expander.expand(text)
+                self.assertEqual((r.status, r.source), ("ok", "即時"))
+                self.assertEqual((r.orig, r.expansion), (orig, expansion))
+                self.assertEqual(r.query, demo_qe.RealB.compose(orig, expansion, 0.5))
+
+    def test_fake_rm3_is_stub(self) -> None:
+        r = web.SearchService.from_config(stub_config()).column("rm3", "red velvet sofa", None)
+        self.assertEqual((r.source, r.expansion), ("即時（stub：expansion = orig）", r.orig))
+
+
 class MissingExpansionTest(unittest.TestCase):
     """新 clone 的 repo 沒有 output/expansions/：demo 照常啟動（Rocchio 即時計算；LLM 欄對 WANDS query 顯示錯誤）。"""
 
@@ -242,6 +303,21 @@ class MissingExpansionTest(unittest.TestCase):
         self.assertEqual(r.query, demo_qe.RealB.compose(orig, expansion, r.lam))
         self.assertEqual(results["llm"].source, "擴展檔")  # LLM 擴展檔仍在：不受影響
 
+    def test_missing_rm3_falls_back_to_live_expand(self) -> None:
+        service, cfg, err = self.build(rm3_expansion=str(self.tmp / "rm3__none.jsonl"))
+        lines = [line for line in err.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("找不到 RM3 擴展檔", lines[0])
+        self.assertIn("qe rm3", lines[0])
+        results = service.search(self.wands["query"], self.wands["qid"])
+        self.assertEqual({c: r.status for c, r in results.items()}, dict.fromkeys(results, "ok"))
+        r = results["rm3"]
+        self.assertEqual((r.source, r.model, r.lam), ("即時", "bm25", 0.5))  # [qe] lambda_rm3
+        orig, expansion = demo_qe.RealB.rm3_expander(service.engine, cfg).expand(self.wands["query"])
+        self.assertEqual((r.orig, r.expansion), (orig, expansion))  # 與 B 的 RM3Expander 相同
+        self.assertEqual(r.query, demo_qe.RealB.compose(orig, expansion, 0.5))
+        self.assertEqual(results["rocchio"].source, "擴展檔")  # 其他擴展檔仍在：不受影響
+
     def test_missing_llm_shows_error_for_wands_query_without_calling(self) -> None:
         service, cfg, err = self.build(llm_expansion=str(self.tmp / "llm__none.jsonl"))
         lines = [line for line in err.splitlines() if line.strip()]
@@ -265,9 +341,9 @@ class MissingExpansionTest(unittest.TestCase):
         service, _, _ = self.build(llm_expansion=str(self.tmp / "llm__none.jsonl"))
         results = service.search(self.wands["query"], self.wands["qid"])
         self.assertEqual({c: r.status for c, r in results.items()},
-                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "llm": "missing"})
+                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "rm3": "ok", "llm": "missing"})
         self.assertIn("缺少 LLM 擴展檔", results["llm"].error)
-        self.assertEqual(set(service.ndcg10(results, self.wands["qid"])), {"bm25", "bm25f_b", "rocchio"})
+        self.assertEqual(set(service.ndcg10(results, self.wands["qid"])), {"bm25", "bm25f_b", "rocchio", "rm3"})
         # 自由輸入（非 WANDS query）的 LLM 欄不受擴展檔影響
         self.assertEqual(service.column("llm", "comfy couch", None).status, "ok")
 
@@ -344,6 +420,214 @@ class RealBTest(unittest.TestCase):
             self.assertIn("couch", adapter.llm("red sofa", None).expansion)
             self.assertEqual(len(list(demo.iterdir())), 1)
             self.assertEqual([p for p in Path(tmp).rglob("*") if p.is_file() and p.parent != demo], [])
+
+
+@unittest.skipUnless(importlib.util.find_spec("qe_ir.llm"), "B 的 llm 尚未 merge 進 main")
+class DemoCacheReuseTest(unittest.TestCase):
+    """`[demo] llm_reuse_cache`：自由輸入同一個 query 只呼叫一次 API，之後讀 demo 快取（key 同 B，用 B 的函式）。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.demo = Path(tmp.name) / "llm_demo"
+
+    def client(self, **failures):
+        """B 的 MockLLMClient（記錄 calls），不呼叫 API。"""
+        return demo_qe.RealB.mock_llm_client(fixture_path("llm", "mock_responses.json"), failures=failures)
+
+    def adapter(self, client, *, llm="live", model=None, prompt=None, **overrides):
+        """qe_impl = "b"；live 模式注入 Mock client（不需 API key），可改 [llm] model 與 prompt 檔。"""
+        cfg = stub_config(qe_impl="b", llm=llm, llm_demo_cache_dir=str(self.demo), **overrides)
+        if model is not None:
+            cfg.data["llm"]["model"] = model
+        if prompt is not None:
+            cfg.data["demo"]["llm_prompt"] = str(prompt)
+        service = web.SearchService.from_config(cfg)
+        return demo_qe.QEAdapter(service.engine, cfg, web.load_settings(cfg), llm_client=client)
+
+    def cache_files(self) -> list[Path]:
+        return sorted(self.demo.glob("*.json")) if self.demo.exists() else []
+
+    def test_second_submit_reuses_demo_cache(self) -> None:
+        for llm in ("live", "mock"):
+            with self.subTest(llm=llm):
+                for f in self.cache_files():
+                    f.unlink()
+                client = self.client()
+                adapter = self.adapter(client, llm=llm)
+                first = adapter.llm("red sofa", None)
+                self.assertEqual((len(client.calls), len(self.cache_files())), (1, 1))
+                self.assertTrue(first.source.startswith("即時"))
+                second = adapter.llm("red sofa", None)
+                self.assertEqual(len(client.calls), 1)  # 第二次沒有呼叫 client
+                self.assertEqual((second.orig, second.expansion), (first.orig, first.expansion))
+                self.assertTrue(second.source.startswith("demo 快取"))
+                self.assertIn("couch", second.expansion)
+                # 新的 adapter（例如重新啟動 demo）同樣命中
+                other = self.client()
+                self.assertTrue(self.adapter(other, llm=llm).llm("red sofa", None).source.startswith("demo 快取"))
+                self.assertEqual(other.calls, [])
+
+    def test_key_matches_b_live_function(self) -> None:
+        """B 的 expand_query_live_for_demo 寫入的快取，RealB.load_demo_cache 以相同參數讀得到、結果一致。"""
+        kwargs = {"model": "m1", "prompt_template": "Expand: {query}", "prompt_ver": "v1",
+                  "demo_cache_dir": self.demo, "params": {"temperature": 0.0}, "keywords_weight": 0.6}
+        from qe_ir.llm import expand_query_live_for_demo
+
+        live = expand_query_live_for_demo("red sofa", self.client(), max_retries=0, **kwargs)
+        hit = demo_qe.RealB.load_demo_cache("red sofa", max_retries=0, **kwargs)
+        for key in ("qid", "query", "orig", "expansion", "raw"):
+            self.assertEqual(hit[key], live[key])
+        self.assertEqual({k: v for k, v in hit["meta"].items() if k != "ts"},
+                         {k: v for k, v in live["meta"].items() if k != "ts"})
+        # model、prompt、參數或 query 任一不同 → 未命中
+        for change in ({"model": "m2"}, {"prompt_template": "Other: {query}"}, {"params": {"temperature": 0.5}}):
+            with self.subTest(change=change):
+                self.assertIsNone(demo_qe.RealB.load_demo_cache("red sofa", **{**kwargs, **change}))
+        self.assertIsNone(demo_qe.RealB.load_demo_cache("blue sofa", **kwargs))
+
+    def test_different_model_or_prompt_is_a_miss(self) -> None:
+        client = self.client()
+        self.adapter(client, model="model-a").llm("red sofa", None)
+        self.adapter(client, model="model-b").llm("red sofa", None)
+        self.assertEqual(len(client.calls), 2)
+        prompt = self.demo.parent / "v2_prompt.txt"
+        prompt.write_text("# prompt_ver: v2\nList synonyms for: {query}\n", encoding="utf-8")
+        exp = self.adapter(client, model="model-b", prompt=prompt).llm("red sofa", None)
+        self.assertEqual((len(client.calls), exp.source), (3, "即時 LLM"))
+        self.assertEqual(len(self.cache_files()), 3)
+        self.assertEqual(self.adapter(client, model="model-a").llm("red sofa", None).source, "demo 快取")
+        self.assertEqual(len(client.calls), 3)
+
+    def test_reuse_disabled_calls_every_time(self) -> None:
+        client = self.client()
+        adapter = self.adapter(client, llm_reuse_cache=False)
+        for _ in range(3):
+            self.assertEqual(adapter.llm("red sofa", None).source, "即時 LLM")
+        self.assertEqual(len(client.calls), 3)
+        self.assertEqual(len(self.cache_files()), 1)  # 仍照舊寫入（同 key 覆寫）
+        with self.assertRaises(ConfigError):
+            self.adapter(client, llm_reuse_cache="yes")
+
+    def test_corrupt_cache_is_a_miss(self) -> None:
+        client = self.client()
+        adapter = self.adapter(client)
+        first = adapter.llm("red sofa", None)
+        [path] = self.cache_files()
+        for broken in ("{not json", json.dumps({"model": "x"}), ""):
+            with self.subTest(broken=broken):
+                path.write_text(broken, encoding="utf-8")
+                calls = len(client.calls)
+                exp = adapter.llm("red sofa", None)
+                self.assertEqual((len(client.calls), exp.source), (calls + 1, "即時 LLM"))
+                self.assertEqual(exp.expansion, first.expansion)
+                self.assertEqual(adapter.llm("red sofa", None).source, "demo 快取")  # 即時成功後覆寫，恢復命中
+
+    def test_failure_writes_nothing_then_retry_goes_live(self) -> None:
+        client = self.client(**{"red sofa": [TimeoutError("slow")]})
+        adapter = self.adapter(client)
+        with self.assertRaises(demo_qe.LiveLLMError):
+            adapter.llm("red sofa", None)
+        self.assertEqual(self.cache_files(), [])
+        self.assertEqual(adapter.llm("red sofa", None).source, "即時 LLM")
+        self.assertEqual((len(client.calls), adapter.llm("red sofa", None).source), (2, "demo 快取"))
+
+    def test_wands_query_never_reads_demo_cache(self) -> None:
+        """WANDS query 一律讀擴展檔：即使 demo 快取有同文字的紀錄，也不使用、不呼叫。"""
+        client = self.client()
+        adapter = self.adapter(client, llm="mock")
+        adapter.llm("red sofa", None)
+        self.assertEqual(adapter.llm("red sofa", "0").source, "擴展檔")
+        with contextlib.redirect_stderr(io.StringIO()):  # 啟動提示「找不到 LLM 擴展檔」
+            missing = self.adapter(client, llm="mock", llm_expansion=str(self.demo.parent / "none.jsonl"))
+        with self.assertRaises(demo_qe.MissingExpansionError):
+            missing.llm("red sofa", "0")
+        self.assertEqual(len(client.calls), 1)
+
+    def test_free_text_is_normalized(self) -> None:
+        """`Red Sofa` 與 ` red  sofa ` 正規化後相同：命中同一份快取，送給 LLM 的也是正規化後的文字。"""
+        client = self.client()
+        adapter = self.adapter(client)
+        first = adapter.llm("Red Sofa", None)
+        second = adapter.llm(" red  sofa ", None)
+        self.assertEqual((len(client.calls), first.source, second.source), (1, "即時 LLM", "demo 快取"))
+        self.assertEqual(second.expansion, first.expansion)
+        prompt = client.calls[0][1]
+        self.assertIn("red sofa", prompt)
+        self.assertNotIn("Red Sofa", prompt)
+        self.assertEqual(len(self.cache_files()), 1)
+
+    def test_fake_b_round_trip(self) -> None:
+        client = demo_qe.FakeB.mock_llm_client(fixture_path("llm", "mock_responses.json"))
+        cfg = stub_config(llm_demo_cache_dir=str(self.demo))
+        service = web.SearchService.from_config(cfg)
+        adapter = demo_qe.QEAdapter(service.engine, cfg, web.load_settings(cfg), llm_client=client)
+        first = adapter.llm("red sofa", None)
+        second = adapter.llm("red sofa", None)
+        self.assertEqual((len(client.calls), first.source, second.source),
+                         (1, "即時（Mock LLM）", "demo 快取（Mock LLM）"))
+        self.assertEqual(second.expansion, first.expansion)
+
+
+@unittest.skipUnless(importlib.util.find_spec("qe_ir.llm"), "B 的 llm 尚未 merge 進 main")
+class LiveSetupTest(unittest.TestCase):
+    """預設 llm = "live"：缺 API key／缺 openai 套件 → 設定問題（kind = "config"），只影響未快取的自由輸入。"""
+
+    NO_KEY = {"LLM_API_KEY": ""}  # B 的 resolve_api_key：環境變數為空 → 找 [llm] api_key（config.toml 沒有）→ 缺 key
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.demo = Path(tmp.name) / "llm_demo"
+
+    def adapter(self, client=None, **overrides):
+        cfg = stub_config(qe_impl="b", llm="live", llm_demo_cache_dir=str(self.demo), **overrides)
+        service = web.SearchService.from_config(cfg)
+        return demo_qe.QEAdapter(service.engine, cfg, web.load_settings(cfg), llm_client=client)
+
+    def test_missing_key_is_a_setup_error(self) -> None:
+        with mock.patch.dict(os.environ, self.NO_KEY):
+            with self.assertRaises(demo_qe.LLMSetupError) as ctx:
+                demo_qe.RealB.live_llm_client(stub_config(), 5.0)
+            self.assertEqual(ctx.exception.kind, "config")
+            self.assertIn("未設定 API key", ctx.exception.message)
+            self.assertIn("LLM_API_KEY", ctx.exception.message)
+            self.assertIn("README", ctx.exception.message)
+            adapter = self.adapter()
+            with self.assertRaises(demo_qe.LLMSetupError):
+                adapter.llm("blue chair", None)
+            self.assertEqual(adapter.llm("red sofa", "0").source, "擴展檔")  # WANDS query 不受影響
+        self.assertFalse(self.demo.exists() and any(self.demo.iterdir()))  # 失敗不寫快取
+
+    def test_missing_package_is_a_setup_error(self) -> None:
+        with mock.patch.object(demo_qe, "_has_openai", return_value=False), \
+                mock.patch.dict(os.environ, {"LLM_API_KEY": "test-key"}):
+            with self.assertRaises(demo_qe.LLMSetupError) as ctx:
+                self.adapter().llm("blue chair", None)
+        self.assertEqual(ctx.exception.kind, "config")
+        self.assertIn("openai", ctx.exception.message)
+
+    def test_cached_free_text_works_without_key(self) -> None:
+        """demo 快取命中時不需要 client：沒有 key 也能顯示查過的 query。"""
+        mock_client = demo_qe.RealB.mock_llm_client(fixture_path("llm", "mock_responses.json"))
+        self.adapter(mock_client).llm("red sofa", None)
+        with mock.patch.dict(os.environ, self.NO_KEY):
+            self.assertEqual(self.adapter().llm("Red Sofa", None).source, "demo 快取")
+
+    def test_test_suite_never_builds_real_client(self) -> None:
+        """正式 config 是 live，但測試的設定一律是 mock；即使有 key，整個查詢流程也不建立真實的 client。"""
+        self.assertEqual(web.load_settings(web.demo_config(use_local=False)).llm, "live")
+        self.assertEqual(web.load_settings(stub_config()).llm, "mock")
+        with mock.patch("qe_ir.llm.OpenAICompatClient") as real, \
+                mock.patch.dict(os.environ, {"LLM_API_KEY": "test-key"}):
+            for impl in ("fake", "b"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    service = web.SearchService.from_config(
+                        stub_config(qe_impl=impl, llm_demo_cache_dir=str(Path(tmp) / "llm_demo")))
+                    for text, qid in (("red sofa", "0"), ("Blue Velvet Chair", None), ("red sofa", None)):
+                        with self.subTest(impl=impl, text=text, qid=qid):
+                            self.assertEqual(service.search(text, qid)["llm"].status, "ok")
+        real.assert_not_called()
 
 
 if __name__ == "__main__":

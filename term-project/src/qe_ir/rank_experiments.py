@@ -32,12 +32,18 @@ T04-08（D-38）：`rank-report k1-sweep` 對 `[rank_report] k1_sweep_model`（b
 `[rank_report] sensitivity_dir`（不放 runs_dir、不進 `[[experiments]]`，主表與 B 的 `eval` 都不會掃到）；指標與
 檢定一律呼叫 B 的工具。報告寫到 `[paths] k1_sweep_report`。
 
+`rank-report summary`：排序實驗摘要（`rank_summary.py`），只讀上述報表已產生的結果。
+
 T04-06、T04-07 放棄（D-38）。
 
 T08-03（plans/T08-results.md §1、D-41）：`rank-report results` 產生結果總表：`[rank_report] model_runs` 的 4 個排序模型
 與 `qe_runs` 的 3 個 QE run。計算與 `models` 共用 `model_table()`（以 `families` 分成排序模型、QE 兩個 family，
 每個指標 × family 各自做 Holm）；QE run 的 meta 須為 bm25 且 λ 等於 `[qe]` 主表值。輸出 `{eval_dir}/tables/results.{csv,md}`，
 Markdown 另寫到 `[paths] results_report`（版控；不含 git hash 與時間戳，供 T08-02 重現時逐位元組比對）。
+
+`models`、`ablation`、`efficiency` 比照辦理：未指定 `--out-dir`（且非 `--fixture`）時，Markdown 另寫到 `[paths]`
+的 `models_report`、`ablation_report`、`efficiency_report`（`docs/reports/`，版控）。models 與 ablation 的附註
+只列 `analyzer_ver`、不寫 git hash；efficiency 的數字隨機器與負載變動，不要求逐位元組重現。
 """
 
 from __future__ import annotations
@@ -52,7 +58,7 @@ from qe_ir import api
 from qe_ir import evaluate as ev
 from qe_ir import runs as runs_mod
 
-HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）／k1-sweep（T04-08 k1 敏感度）／results（T08-03 結果總表）"
+HELP = "排序實驗報表：models（T04-01 主表）／registry（T04-02 登錄表）／ablation（T04-05 欄位消融）／efficiency（T04-04 效率）／k1-sweep（T04-08 k1 敏感度）／results（T08-03 結果總表）／summary（排序實驗摘要）"
 
 Ranked = list[tuple[str, float]]
 TESTED_METRICS = ("ndcg@10", "recall@100", "map")  # "map" 代表 map@{map_depth}
@@ -249,8 +255,12 @@ def model_runs(cfg: Any) -> list[str]:
     return names
 
 
-def load_runs(paths: Sequence[Path], depth: int) -> tuple[dict[str, dict[str, Ranked]], list[str]]:
-    """讀 run 檔；回傳 (run 結果, 附註)，附註列出各 run 的 git commit 與 `analyzer_ver`（取自 meta）。"""
+def load_runs(paths: Sequence[Path], depth: int, *,
+              with_git: bool = True) -> tuple[dict[str, dict[str, Ranked]], list[str]]:
+    """讀 run 檔；回傳 (run 結果, 附註)，附註列出各 run 的 git commit 與 `analyzer_ver`（取自 meta）。
+
+    `with_git=False`：附註只列 `analyzer_ver`（寫進版控的報告用，避免 git hash 使內容隨 commit 變動）。
+    """
     results, notes = {}, []
     for p in paths:
         if not p.is_file():
@@ -260,6 +270,9 @@ def load_runs(paths: Sequence[Path], depth: int) -> tuple[dict[str, dict[str, Ra
             meta = runs_mod.read_meta(p)
         except (FileNotFoundError, ValueError, runs_mod.RunFormatError):
             notes.append(f"`{p.stem}`：缺少 meta")
+            continue
+        if not with_git:
+            notes.append(f"`{p.stem}`：`analyzer_ver` {meta.get('analyzer_ver')}")
             continue
         git = meta.get("git", {})
         dirty = "+dirty" if git.get("dirty") else ""
@@ -826,15 +839,18 @@ def add_arguments(parser) -> None:
     p.add_argument("--runs", nargs="+", type=Path, default=None,
                    help="run 檔路徑（預設：[rank_report] model_runs）")
     p.add_argument("--baseline", default=None, help="baseline run 名稱（預設 {dataset}__bm25__none__base）")
-    p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p.add_argument("--out-dir", type=Path, default=None,
+                   help="輸出目錄（預設 [eval] eval_dir/tables，並更新 [paths] models_report；指定時只寫這裡）")
     p = sub.add_parser("ablation", help="T04-05：欄位消融表（敏感度分析）")
     p.add_argument("--fixture", action="store_true", help="在 fixture 上以正式引擎即時產生（不需 run 檔）")
-    p.add_argument("--out-dir", type=Path, default=None, help="輸出目錄（預設 [eval] eval_dir/tables）")
+    p.add_argument("--out-dir", type=Path, default=None,
+                   help="輸出目錄（預設 [eval] eval_dir/tables，並更新 [paths] ablation_report；指定時只寫這裡）")
     p = sub.add_parser("efficiency", help="T04-04：索引大小、建索引時間、query 延遲 p50/p95")
     p.add_argument("--fixture", action="store_true", help="在 fixture 上量測（須搭配 --out-dir，不覆寫正式結果）")
     p.add_argument("--repeats", type=int, default=3, help="計時輪數（預設 3）")
     p.add_argument("--out-dir", type=Path, default=None,
-                   help="輸出目錄（預設 [eval] eval_dir：efficiency.csv，tables/efficiency.md）")
+                   help="輸出目錄（預設 [eval] eval_dir：efficiency.csv，tables/efficiency.md，"
+                        "並更新 [paths] efficiency_report；指定時只寫這裡）")
     p = sub.add_parser("k1-sweep", help="T04-08：k1 一維敏感度（[rank_report] k1_sweep；不改主表）")
     p.add_argument("--fixture", action="store_true", help="在 fixture 上執行（須搭配 --out-dir，不覆寫正式結果）")
     p.add_argument("--force", action="store_true", help="掃描 run 一律重跑（預設：已存在且參數一致則跳過）")
@@ -850,6 +866,8 @@ def add_arguments(parser) -> None:
     p.add_argument("--runs-dir", type=Path, default=None, help="run 目錄（預設 [paths] runs_dir）")
     p.add_argument("--metrics", type=Path, default=None, help="B 的 metrics.csv（預設 [eval] eval_dir/metrics.csv）")
     p.add_argument("--out", type=Path, default=None, help="輸出檔（預設 [paths] experiments_report）")
+    p = sub.add_parser("summary", help="排序實驗摘要（讀 models／ablation／k1-sweep／efficiency 已產生的結果，不重算）")
+    p.add_argument("--out", type=Path, default=None, help="輸出檔（預設 [paths] ranking_summary_report）")
 
 
 def run(args) -> int:
@@ -866,6 +884,10 @@ def run(args) -> int:
         return _run_k1_sweep(cfg, args)
     if args.action == "results":
         return _run_results(cfg, args)
+    if args.action == "summary":
+        from qe_ir.rank_summary import run_summary
+
+        return run_summary(cfg, args)
     return _run_models(cfg, args)
 
 
@@ -886,7 +908,8 @@ def _run_ablation(cfg: Any, args) -> int:
             for m in ABLATION_MODELS:
                 names = [full[m]] + [e["run_name"] for e in exps if e["model"] == m]
                 try:
-                    results[m], n = load_runs([runs_mod.run_path(runs_dir, x) for x in names], depth)
+                    results[m], n = load_runs([runs_mod.run_path(runs_dir, x) for x in names], depth,
+                                              with_git=False)
                 except FileNotFoundError as exc:
                     raise FileNotFoundError(f"{exc}；消融 run 請以 `run --grid` 產生") from exc
                 notes += n
@@ -899,11 +922,24 @@ def _run_ablation(cfg: Any, args) -> int:
     csv_path = write_table_csv(out_dir / "rank_ablation.csv", rows)
     md = format_ablation(rows, exps=exps, full_runs=full, settings=settings, n_queries=len(qrels),
                          base_weights={f: cfg.get("rank", "field_weights")[f] for f in api.FIELDS}, notes=notes, provisional=not b_ties_follow_contract())
-    md_path = out_dir / "rank_ablation.md"
-    md_path.write_text(md, encoding="utf-8")
+    md_paths = _write_reports(md, _report_paths(cfg, args, out_dir / "rank_ablation.md", "ablation_report"))
     print(md)
-    print(f"已寫出 {csv_path}、{md_path}")
+    print(f"已寫出 {csv_path}、" + "、".join(str(p) for p in md_paths))
     return 0
+
+
+def _write_reports(md: str, paths: Sequence[Path]) -> list[Path]:
+    """同一份 Markdown 寫到每個路徑（必要時建立目錄）。"""
+    for p in paths:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(md, encoding="utf-8")
+    return list(paths)
+
+
+def _report_paths(cfg: Any, args, default: Path, key: str) -> list[Path]:
+    """`default` 之外，未指定 `--out-dir` 且非 `--fixture` 時加上 `[paths] key`（docs/reports，版控）。"""
+    extra = [cfg.path("paths", key)] if args.out_dir is None and not args.fixture else []
+    return [default, *extra]
 
 
 def _rel(cfg: Any, p: Path) -> str:
@@ -991,11 +1027,9 @@ def _run_efficiency(cfg: Any, args) -> int:
     out_dir = args.out_dir or Path(ev.eval_settings(cfg)["eval_dir"])
     csv_path = write_efficiency_csv(out_dir / "efficiency.csv", rows)
     md = format_efficiency(rows, machine_info(), dataset=dataset)
-    md_path = out_dir / "tables" / "efficiency.md"
-    md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text(md, encoding="utf-8")
+    md_paths = _write_reports(md, _report_paths(cfg, args, out_dir / "tables" / "efficiency.md", "efficiency_report"))
     print(md)
-    print(f"已寫出 {csv_path}、{md_path}")
+    print(f"已寫出 {csv_path}、" + "、".join(str(p) for p in md_paths))
     return 0
 
 
@@ -1037,7 +1071,7 @@ def _run_models(cfg: Any, args) -> int:
             else:
                 runs_dir = cfg.path("paths", "runs_dir")
                 paths = [runs_mod.run_path(runs_dir, n) for n in model_runs(cfg)]
-            results, notes = load_runs(paths, depth)
+            results, notes = load_runs(paths, depth, with_git=False)
             qrels = ev.load_qrels_dict(cfg.path("data", "processed_dir") / "qrels.tsv")
             baseline = args.baseline or f"{cfg.get('data', 'dataset')}__bm25__none__base"
         rows = model_table(results, qrels, baseline, settings, seed)
@@ -1050,10 +1084,9 @@ def _run_models(cfg: Any, args) -> int:
     csv_path = write_table_csv(out_dir / "rank_models.csv", rows)
     md = format_markdown(rows, baseline=baseline, settings=settings, n_queries=len(qrels),
                          notes=notes, provisional=provisional)
-    md_path = out_dir / "rank_models.md"
-    md_path.write_text(md, encoding="utf-8")
+    md_paths = _write_reports(md, _report_paths(cfg, args, out_dir / "rank_models.md", "models_report"))
     print(md)
-    print(f"已寫出 {csv_path}、{md_path}")
+    print(f"已寫出 {csv_path}、" + "、".join(str(p) for p in md_paths))
     return 0
 
 
