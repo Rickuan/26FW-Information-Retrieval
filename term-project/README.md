@@ -122,10 +122,11 @@ uv run python src/main.py reproduce           # 完整流程，約 1.5～2 分�
 
 輸入 query，並排比較各排序模型與 QE 方法的結果（Streamlit，D-29）。
 
-**前置條件**：快速開始第 1～4 步，再產生 Rocchio 擴展檔：
+**前置條件**：快速開始第 1～4 步，再產生 Rocchio 與 RM3 擴展檔：
 
 ```sh
 uv run python src/main.py qe rocchio     # → output/expansions/rocchio__d10_t20.jsonl（不呼叫 API）
+uv run python src/main.py qe rm3         # → output/expansions/rm3__d10_t20.jsonl（不呼叫 API）
 ```
 
 **啟動**：
@@ -138,7 +139,10 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 
 **三欄**：
 - **第一欄**：排序模型，欄內下拉切換 BM25／BM25F-b（預設 BM25）。
-- **Rocchio**、**LLM**：QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／demo 快取／即時）與 λ（取自 `[qe]`）。WANDS query 讀擴展檔；自由輸入時，Rocchio 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
+- **第二欄**：偽相關回饋（PRF），欄內下拉切換 Rocchio／RM3（預設 Rocchio）。兩者都把原 query 的前 10 名當成相關文件，從中挑 20 個擴展詞，差別在挑詞的公式：Rocchio 取回饋文件 tf·idf 向量的平均（重視在這幾份文件中常見、在全庫中少見的詞）；RM3 依各文件與 query 的相關程度（BM25 分數）加權，累加詞在文件中的出現比例（相關性模型 `P(w|R)`）。
+- **LLM**：以 LLM 產生的擴展詞。
+- 第二、三欄是 QE 後的 query，固定以 BM25 計分（不隨第一欄切換）。欄首顯示擴展詞的來源（擴展檔／demo 快取／即時）與 λ（取自 `[qe]`：Rocchio 0.6、RM3 0.5、LLM 0.5）。WANDS query 讀擴展檔；自由輸入時，Rocchio、RM3 即時計算，LLM 走 `[demo] llm` 的設定（見下文）。
+- 送出時所有方法都會計算，欄內切換只換顯示的結果、不重新查詢；跨欄名次與 nDCG@10 依目前顯示的三欄。
 
 **畫面標示**：
 - 卡片標題前的圓點是 qrels 標註（只有 WANDS query 有）：🟢 Exact、🟠 Partial、🔴 Irrelevant、⚪ 未標註。WANDS query 的各欄另外顯示 nDCG@10。
@@ -149,7 +153,7 @@ uv run python src/main.py demo           # 開 http://localhost:8501（--port �
 - `columns`：欄位清單；
 - `top_k`：每欄顯示的卡片數；
 - `port`：網址的埠號；
-- `rocchio_expansion`、`llm_expansion`：擴展檔路徑；
+- `rocchio_expansion`、`rm3_expansion`、`llm_expansion`：擴展檔路徑；
 - `llm`：自由輸入的 LLM，`live`（預設，需要 API key）或 `mock`（fixture 的固定回應，不需要 key）；
 - `llm_reuse_cache`：自由輸入的 LLM 是否重複使用 demo 快取（預設 `true`，見下文）；
 - `llm_timeout_s`：即時 LLM 單次連線的逾時（預設 5 秒）。SDK 失敗時會自動重試 2 次，因此設為 5 秒時，最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）。
@@ -179,7 +183,7 @@ llm = "mock"              # 自由輸入改用 fixture 的固定回應
 
 `output/` 不進版控。擴展檔的交接方式（D-05）尚未定案，見 [CONTRACTS §1.1](docs/specs/CONTRACTS.md#11-交接產物的版控)。
 
-- **Rocchio**：執行上方的 `qe rocchio`。不執行時，demo 照常啟動，WANDS query 的 Rocchio 欄改為即時計算，終端機會印出提示。
+- **Rocchio**、**RM3**：執行上方的 `qe rocchio`、`qe rm3`。不執行時，demo 照常啟動，WANDS query 的該欄改為即時計算，終端機會印出提示。
 - **LLM**：向成員 B 取得正式快取，放到 `output/cache/llm/`，再執行：
   ```sh
   uv run python src/main.py qe llm-generate --postprocess-only   # 只讀快取，不呼叫 API

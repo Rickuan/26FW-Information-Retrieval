@@ -29,7 +29,7 @@ def stub_config(**overrides):
 
     config.toml 的預設是 `llm = "live"`；測試一律明確指定 `llm = "mock"`（要測 live 時另外注入 Mock client）。
     """
-    return web.demo_config({"engine": "stub", "llm_demo_cache_dir": str(DEMO_CACHE), "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
+    return web.demo_config({"engine": "stub", "llm_demo_cache_dir": str(DEMO_CACHE), "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "rm3_expansion": "fixtures/expansions/rm3__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
                             "llm": "mock", **overrides}, use_local=False)
 
 
@@ -234,6 +234,42 @@ class QEAdapterTest(unittest.TestCase):
                 web.load_settings(stub_config(**override))
 
 
+@unittest.skipUnless(importlib.util.find_spec("qe_ir.prf"), "B 的 prf 尚未 merge 進 main")
+class RM3ColumnTest(unittest.TestCase):
+    """RM3 欄比照 Rocchio：WANDS query 讀擴展檔、自由輸入用 B 的 RM3Expander 即時計算；λ = [qe] lambda_rm3，以 bm25 計分。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cfg = stub_config(qe_impl="b")
+        cls.service = web.SearchService.from_config(cls.cfg)
+
+    def test_wands_query_reads_rm3_file(self) -> None:
+        for rec in load_expansions("rm3"):
+            with self.subTest(qid=rec["qid"]):
+                r = self.service.column("rm3", rec["query"], rec["qid"])
+                self.assertEqual((r.status, r.source, r.model, r.lam, r.lam_from_config), ("ok", "擴展檔", "bm25", 0.5, True))
+                self.assertEqual((r.orig, r.expansion), (rec["orig"], rec["expansion"]))
+                final = demo_qe.RealB.compose(rec["orig"], rec["expansion"], 0.5)
+                self.assertEqual(r.query, final)
+                self.assertEqual(list(r.ranked), self.service.engine.search(final, "bm25", k=1000))
+
+    def test_free_text_matches_b_rm3_expander(self) -> None:
+        from qe_ir.prf import RM3Expander
+
+        expander = RM3Expander.from_config(self.service.engine, self.cfg)
+        for text in ("red velvet sofa", "wall clock", "zzzz"):
+            with self.subTest(text=text):
+                r = self.service.column("rm3", text, None)
+                orig, expansion = expander.expand(text)
+                self.assertEqual((r.status, r.source), ("ok", "即時"))
+                self.assertEqual((r.orig, r.expansion), (orig, expansion))
+                self.assertEqual(r.query, demo_qe.RealB.compose(orig, expansion, 0.5))
+
+    def test_fake_rm3_is_stub(self) -> None:
+        r = web.SearchService.from_config(stub_config()).column("rm3", "red velvet sofa", None)
+        self.assertEqual((r.source, r.expansion), ("即時（stub：expansion = orig）", r.orig))
+
+
 class MissingExpansionTest(unittest.TestCase):
     """新 clone 的 repo 沒有 output/expansions/：demo 照常啟動（Rocchio 即時計算；LLM 欄對 WANDS query 顯示錯誤）。"""
 
@@ -267,6 +303,21 @@ class MissingExpansionTest(unittest.TestCase):
         self.assertEqual(r.query, demo_qe.RealB.compose(orig, expansion, r.lam))
         self.assertEqual(results["llm"].source, "擴展檔")  # LLM 擴展檔仍在：不受影響
 
+    def test_missing_rm3_falls_back_to_live_expand(self) -> None:
+        service, cfg, err = self.build(rm3_expansion=str(self.tmp / "rm3__none.jsonl"))
+        lines = [line for line in err.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("找不到 RM3 擴展檔", lines[0])
+        self.assertIn("qe rm3", lines[0])
+        results = service.search(self.wands["query"], self.wands["qid"])
+        self.assertEqual({c: r.status for c, r in results.items()}, dict.fromkeys(results, "ok"))
+        r = results["rm3"]
+        self.assertEqual((r.source, r.model, r.lam), ("即時", "bm25", 0.5))  # [qe] lambda_rm3
+        orig, expansion = demo_qe.RealB.rm3_expander(service.engine, cfg).expand(self.wands["query"])
+        self.assertEqual((r.orig, r.expansion), (orig, expansion))  # 與 B 的 RM3Expander 相同
+        self.assertEqual(r.query, demo_qe.RealB.compose(orig, expansion, 0.5))
+        self.assertEqual(results["rocchio"].source, "擴展檔")  # 其他擴展檔仍在：不受影響
+
     def test_missing_llm_shows_error_for_wands_query_without_calling(self) -> None:
         service, cfg, err = self.build(llm_expansion=str(self.tmp / "llm__none.jsonl"))
         lines = [line for line in err.splitlines() if line.strip()]
@@ -290,9 +341,9 @@ class MissingExpansionTest(unittest.TestCase):
         service, _, _ = self.build(llm_expansion=str(self.tmp / "llm__none.jsonl"))
         results = service.search(self.wands["query"], self.wands["qid"])
         self.assertEqual({c: r.status for c, r in results.items()},
-                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "llm": "missing"})
+                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "rm3": "ok", "llm": "missing"})
         self.assertIn("缺少 LLM 擴展檔", results["llm"].error)
-        self.assertEqual(set(service.ndcg10(results, self.wands["qid"])), {"bm25", "bm25f_b", "rocchio"})
+        self.assertEqual(set(service.ndcg10(results, self.wands["qid"])), {"bm25", "bm25f_b", "rocchio", "rm3"})
         # 自由輸入（非 WANDS query）的 LLM 欄不受擴展檔影響
         self.assertEqual(service.column("llm", "comfy couch", None).status, "ok")
 

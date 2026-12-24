@@ -25,13 +25,15 @@ from qe_ir.config import Config, ConfigError
 if TYPE_CHECKING:  # 只供型別標註；web.py 在執行期匯入本模組，避免循環匯入
     from qe_ir.web import DemoSettings
 
-QE_COLUMNS = ("rocchio", "llm")
+PRF_COLUMNS = ("rocchio", "rm3")  # 偽相關回饋：WANDS query 讀擴展檔，自由輸入（或缺擴展檔）即時計算
+QE_COLUMNS = (*PRF_COLUMNS, "llm")
 DEFAULT_LAMBDA = 0.5  # [qe] lambda_* 缺值時的 fallback（config.toml 已有 D-19～D-21 定值），畫面標示「λ 未定」
 DEMO_CACHE_MARKER = "llm_demo"  # demo 快取目錄必須含此層（CONTRACTS §9-7；同 B 的 llm.DEMO_CACHE_MARKER）
 MOCK_PROMPT = "{query}"         # mock 模式的 prompt：Mock LLM 以 query 文字查固定回應
 # 擴展檔不存在時的取得方式（output/ 不進版控，D-05；新 clone 的 repo 沒有這些檔）
 EXPANSION_HOWTO = {
     "rocchio": "uv run python src/main.py qe rocchio",
+    "rm3": "uv run python src/main.py qe rm3",
     "llm": "向成員 B 取得正式快取放到 output/cache/llm/，再執行 "
            "uv run python src/main.py qe llm-generate --postprocess-only（只讀快取，不呼叫 API）",
 }
@@ -158,6 +160,11 @@ class FakeB:
         return _FakeRocchioExpander.from_config(engine, cfg)
 
     @staticmethod
+    def rm3_expander(engine: Any, cfg: Config) -> Any:
+        """B 的 `prf.RM3Expander` 暫代品：與 Rocchio 暫代品相同（expansion = orig）。"""
+        return _FakeRocchioExpander.from_config(engine, cfg)
+
+    @staticmethod
     def load_expansions_jsonl(path: Path | str, *, expected_analyzer_ver: str | None = None) -> list[dict[str, Any]]:
         """同 B 的 `qe.load_expansions_jsonl`：拒讀 `llm_demo` 路徑、null qid 與 analyzer_ver 不符的紀錄。"""
         path = Path(path)
@@ -264,6 +271,13 @@ class RealB:
         return RocchioExpander.from_config(engine, cfg)
 
     @staticmethod
+    def rm3_expander(engine: Any, cfg: Config) -> Any:
+        """B 的 `RM3Expander`（`[qe] rm3_fb_docs`、`rm3_fb_terms`、`feedback_model`；D-21）。"""
+        from qe_ir.prf import RM3Expander
+
+        return RM3Expander.from_config(engine, cfg)
+
+    @staticmethod
     def load_expansions_jsonl(path: Path | str, *, expected_analyzer_ver: str | None = None) -> list[dict[str, Any]]:
         from qe_ir.qe import load_expansions_jsonl
 
@@ -351,7 +365,7 @@ class Expansion:
 
 
 class QEAdapter:
-    """Rocchio／LLM 欄的擴展：WANDS query 讀評估用擴展檔，自由輸入即時產生（Rocchio `expand()`、LLM）。
+    """Rocchio／RM3／LLM 欄的擴展：WANDS query 讀評估用擴展檔，自由輸入即時產生（PRF 的 `expand()`、LLM）。
 
     UI 與查詢服務只呼叫本類別，不直接 import B 的模組；實作由 `[demo] qe_impl` 選 FakeB 或 RealB。
     即時 LLM（自由輸入）：`[demo] llm = "mock"` 用 fixture 固定回應，`"live"` 呼叫真的 LLM；兩者都經過
@@ -377,7 +391,8 @@ class QEAdapter:
                     continue
                 recs = self.b.load_expansions_jsonl(path, expected_analyzer_ver=engine.analyzer_ver)
                 self.records[method] = {str(r["qid"]): r for r in recs}
-        self._rocchio = self.b.rocchio_expander(engine, cfg) if "rocchio" in settings.names else None
+        # PRF 方法 → B 的 expander（Rocchio／RM3；只建立欄位清單中有的）
+        self._prf = {m: getattr(self.b, f"{m}_expander")(engine, cfg) for m in PRF_COLUMNS if m in settings.names}
         self._llm_client: Any = llm_client
         self._secrets: tuple[str, ...] = ()
         self.demo_cache_dir = cfg.path("demo", "llm_demo_cache_dir")
@@ -397,9 +412,10 @@ class QEAdapter:
 
     def _missing_notice(self, method: str) -> str:
         """啟動時印在終端機的一行提示。"""
-        if method == "rocchio":
-            return (f"[demo] 找不到 Rocchio 擴展檔 {self._display_path(method)}：WANDS query 的 Rocchio 欄改為即時計算；"
-                    f"建議先執行 {EXPANSION_HOWTO['rocchio']}")
+        if method in PRF_COLUMNS:
+            label = {"rocchio": "Rocchio", "rm3": "RM3"}[method]
+            return (f"[demo] 找不到 {label} 擴展檔 {self._display_path(method)}：WANDS query 的 {label} 欄改為即時計算；"
+                    f"建議先執行 {EXPANSION_HOWTO[method]}")
         return (f"[demo] 找不到 LLM 擴展檔 {self._display_path(method)}：WANDS query 的 LLM 欄顯示錯誤（不即時呼叫 LLM）；"
                 f"取得方式：{EXPANSION_HOWTO['llm']}")
 
@@ -427,13 +443,20 @@ class QEAdapter:
             return None
         return Expansion(dict(rec["orig"]), dict(rec["expansion"]), "擴展檔")
 
-    def rocchio(self, text: str, qid: str | None) -> Expansion:
-        """WANDS query → 擴展檔；自由輸入，或擴展檔不存在時 → B 的 `expand()` 即時計算（來源顯示「即時」）。"""
-        found = self._from_file("rocchio", text, qid)
+    def prf(self, method: str, text: str, qid: str | None) -> Expansion:
+        """PRF 欄（rocchio／rm3）：WANDS query → 擴展檔；自由輸入，或擴展檔不存在時 → B 的 `expand()` 即時計算
+        （來源顯示「即時」）。"""
+        found = self._from_file(method, text, qid)
         if found is not None:
             return found
-        orig, expansion = self._rocchio.expand(text)
+        orig, expansion = self._prf[method].expand(text)
         return Expansion(orig, expansion, "即時（stub：expansion = orig）" if self.settings.qe_impl == "fake" else "即時")
+
+    def rocchio(self, text: str, qid: str | None) -> Expansion:
+        return self.prf("rocchio", text, qid)
+
+    def rm3(self, text: str, qid: str | None) -> Expansion:
+        return self.prf("rm3", text, qid)
 
     def llm_source(self, cached: bool = False) -> str:
         suffix = "（Mock LLM）" if self.settings.llm == "mock" else ""

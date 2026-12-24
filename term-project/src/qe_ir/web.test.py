@@ -24,7 +24,7 @@ from qe_ir.testing import load_qrels, load_queries
 _TMP = tempfile.TemporaryDirectory()
 STUB = {"engine": "stub", "llm_demo_cache_dir": str(Path(_TMP.name) / "llm_demo"),
         # 測試不依 config.toml 的 J2 設定（output/ 擴展檔不進版控）：固定用 fixture 與暫代品
-        "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
+        "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "rm3_expansion": "fixtures/expansions/rm3__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
         # 本檔測即時路徑（含失敗標記），各測試共用同一個 demo 快取 → 關閉重複使用；重複使用另見 demo_qe.test.py
         "llm_reuse_cache": False,
         # config.toml 預設 llm = "live"；測試一律明確使用 Mock LLM，不呼叫 API
@@ -57,19 +57,28 @@ def tearDownModule() -> None:
 class SettingsTest(unittest.TestCase):
     def test_repo_defaults(self) -> None:
         s = web.load_settings(web.demo_config(use_local=False))
-        self.assertEqual(s.columns, (("bm25", "bm25f_b"), ("rocchio",), ("llm",)))
-        self.assertEqual(s.names, ("bm25", "bm25f_b", "rocchio", "llm"))
+        self.assertEqual(s.columns, (("bm25", "bm25f_b"), ("rocchio", "rm3"), ("llm",)))
+        self.assertEqual(s.names, ("bm25", "bm25f_b", "rocchio", "rm3", "llm"))
         self.assertEqual((s.engine, s.top_k), ("index", 10))
 
     def test_invalid_values(self) -> None:
         bad = [{"engine": "lucene"}, {"columns": []}, {"columns": ["bm25", "bm99"]},
                {"columns": ["bm25", "bm25"]}, {"columns": "bm25"}, {"top_k": 0}, {"top_k": True},
                {"columns": [["bm25", "bm25f_b"], "bm25"]},      # 欄內與其他欄重複
-               {"columns": [["bm25", "rocchio"], "llm"]},      # 可切換的欄只能放排序模型
+               {"columns": [["bm25", "rocchio"], "llm"]},      # 同一欄只能放同一類（排序模型／PRF）
+               {"columns": [["rm3", "bm25f_b"], "llm"]},
+               {"columns": ["bm25", ["rocchio", "llm"]]},      # llm 只能單獨一欄
+               {"columns": [["llm", "rm3"]]},
+               {"columns": ["bm25", ["rocchio", "rm3"], "rm3"]},  # 欄內與其他欄重複
                {"columns": [[], "llm"]}, {"columns": [["bm25", 3]]}]
         for override in bad:
             with self.subTest(override=override), self.assertRaises(ConfigError):
                 web.load_settings(stub_config(**override))
+
+    def test_prf_column_can_switch(self) -> None:
+        s = web.load_settings(stub_config(columns=["bm25", ["rm3", "rocchio"], "llm"]))
+        self.assertEqual(s.columns, (("bm25",), ("rm3", "rocchio"), ("llm",)))
+        self.assertEqual([web.column_kind(n) for n in ("vsm", "rocchio", "rm3", "llm")], ["model", "prf", "prf", "llm"])
 
     def test_normalize_query(self) -> None:
         self.assertEqual(web.normalize_query("  Red   SOFA "), "red sofa")
@@ -134,7 +143,7 @@ class SearchServiceTest(unittest.TestCase):
         engine = self.service.engine
         for text in ("red sofa", "wall clock", "zzzz"):
             results = self.service.search(text, self.service.resolve_qid(text))
-            self.assertEqual(list(results), ["bm25", "bm25f_b", "rocchio", "llm"])
+            self.assertEqual(list(results), ["bm25", "bm25f_b", "rocchio", "rm3", "llm"])
             for model in ("bm25", "bm25f_b"):
                 with self.subTest(text=text, model=model):
                     r = results[model]
@@ -160,7 +169,7 @@ class SearchServiceTest(unittest.TestCase):
             text = self.service.query_by_qid[qid]
             results = self.service.search(text, qid)
             ndcg = self.service.ndcg10(results, qid)
-            self.assertEqual(set(ndcg), {"bm25", "bm25f_b", "rocchio", "llm"})
+            self.assertEqual(set(ndcg), {"bm25", "bm25f_b", "rocchio", "rm3", "llm"})
             for col, value in ndcg.items():
                 with self.subTest(qid=qid, col=col):
                     _, per_q = evaluate.evaluate_run({qid: list(results[col].ranked)}, {qid: qrels[qid]})
@@ -328,12 +337,41 @@ class PageTest(unittest.TestCase):
         self.assertIn(f"其他欄：BM25F-b #{rank}｜LLM #", others)
         self.assertNotIn("BM25 #", others)
 
+    def test_switch_prf_column_to_rm3_without_requery(self) -> None:
+        """第二欄 Rocchio → RM3：只換顯示，不重新查詢；來源、λ、權重、nDCG@10、跨欄名次與分數拆解都換成 RM3。"""
+        at = self.search(self.page(), "red sofa")
+        self.assertEqual(at.selectbox(key="column_1").value, "rocchio")  # 預設 Rocchio
+        self.assertEqual(at.selectbox(key="column_1").label, "偽相關回饋（PRF）")
+        service = web.SearchService.from_config(stub_config())
+        results = service.search("red sofa", "0")
+        with mock.patch.object(web.SearchService, "search", side_effect=AssertionError("不應重新查詢")):
+            at.selectbox(key="column_1").select("rm3").run()
+        self.assertFalse(at.exception)
+        self.assertEqual([h.value for h in at.subheader], ["BM25", "RM3", "LLM"])
+        rm3 = results["rm3"]
+        col = at.columns[1]
+        self.assertEqual(col.caption[0].value, "來源：擴展檔　λ = 0.5")  # config.toml lambda_rm3
+        self.assertEqual(col.caption[1].value, web.weights_markdown(rm3))
+        self.assertIn(":orange[", col.caption[1].value)  # 擴展詞高亮
+        ndcg = service.ndcg10(results, "0")
+        self.assertIn(f"**nDCG@10** {ndcg['rm3']:.4f}", [m.value for m in col.markdown])
+        top, score = rm3.ranked[0]
+        self.assertTrue(col.expander[0].label.endswith(f"{score:.4f}"))
+        self.assertTrue(any("分數拆解" in m.value and "BM25" in m.value for m in col.expander[0].markdown))
+        # 跨欄名次只看目前顯示的三欄：BM25 欄卡片列出 RM3，不列 Rocchio
+        others = [c.value for c in at.columns[0].expander[0].caption if "其他欄" in c.value][0]
+        self.assertIn("RM3 #", others)
+        self.assertNotIn("Rocchio", others)
+        bm25_top = results["bm25"].ranked[0][0]
+        rank = [d for d, _ in rm3.ranked].index(bm25_top) + 1 if bm25_top in dict(rm3.ranked) else None
+        self.assertIn(f"RM3 #{rank}" if rank else "RM3 —", others)
+
     def test_service_marks_failed_llm_column(self) -> None:
         service = web.SearchService.from_config(stub_config())
         service.qe._llm_client = demo_qe_mock({"red velvet": [TimeoutError("slow")]})
         results = service.search("red velvet", None)
         self.assertEqual({c: r.status for c, r in results.items()},
-                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "llm": "timeout"})
+                         {"bm25": "ok", "bm25f_b": "ok", "rocchio": "ok", "rm3": "ok", "llm": "timeout"})
         self.assertIn("TimeoutError", results["llm"].error)
         docid = results["bm25"].ranked[0][0]
         self.assertEqual(web.cross_ranks(docid, results, "bm25")[-1], ("llm", "✕"))
