@@ -83,7 +83,7 @@ qe_impl = "b"                           # "fake"（暫代品）｜"b"（B 的 pr
 # output/ 不進版控（D-05）：檔案不存在時 demo 照常啟動並在終端機提示取得方式
 rocchio_expansion = "output/expansions/rocchio__d10_t20.jsonl"     # 不存在 → WANDS query 改為即時 expand()（qe rocchio 可重產）
 llm_expansion = "output/expansions/llm__gemini-3.5-flash-lite__v1.jsonl"  # 不存在或缺紀錄 → WANDS query 的 LLM 欄顯示錯誤（不即時呼叫，§9-7）
-llm = "mock"                            # 自由輸入的 LLM：mock（固定回應）｜live（即時呼叫，只寫 demo 快取）
+llm = "live"                            # 自由輸入的 LLM：live（預設；未查過的呼叫 API、查過的讀 demo 快取，需 API key）｜mock（固定回應，不需 key）
 llm_mock_responses = "fixtures/llm/mock_responses.json"
 llm_timeout_s = 5                       # 即時 LLM 單次連線的逾時（秒）；SDK 失敗時會自動重試 2 次，設為 5 秒時最壞等待約 17 秒（實測 16.7 秒：3 次 × 5 秒，加上重試之間的等待）；失敗或逾時只影響 LLM 欄、不寫入任何快取
 llm_demo_cache_dir = "output/cache/llm_demo"   # 即時 LLM 只寫這裡（CONTRACTS §9-7；必須含 llm_demo 層）

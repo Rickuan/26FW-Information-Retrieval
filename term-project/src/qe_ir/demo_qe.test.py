@@ -6,10 +6,12 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -23,9 +25,30 @@ DEMO_CACHE = Path(_TMP.name) / "cache" / "llm_demo"  # 測試的 demo 快取（�
 
 
 def stub_config(**overrides):
-    """config.toml（不讀本機覆寫）+ stub 引擎 + 暫存的 demo 快取 + fixture 擴展檔與暫代品 + 指定的 `[demo]` 覆寫。"""
+    """config.toml（不讀本機覆寫）+ stub 引擎 + 暫存的 demo 快取 + fixture 擴展檔與暫代品 + 指定的 `[demo]` 覆寫。
+
+    config.toml 的預設是 `llm = "live"`；測試一律明確指定 `llm = "mock"`（要測 live 時另外注入 Mock client）。
+    """
     return web.demo_config({"engine": "stub", "llm_demo_cache_dir": str(DEMO_CACHE), "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
-                            **overrides}, use_local=False)
+                            "llm": "mock", **overrides}, use_local=False)
+
+
+class _NoRealLLMClient:
+    """測試防護：測試一律使用 Mock，任何路徑建立 B 的真實 client（OpenAICompatClient）都直接失敗，絕不呼叫 API。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        raise AssertionError("測試不得建立真實的 LLM client")
+
+
+_GUARD = mock.patch("qe_ir.llm.OpenAICompatClient", _NoRealLLMClient)
+
+
+def setUpModule() -> None:
+    _GUARD.start()
+
+
+def tearDownModule() -> None:
+    _GUARD.stop()
 
 
 class FakeBTest(unittest.TestCase):
@@ -470,6 +493,19 @@ class DemoCacheReuseTest(unittest.TestCase):
             missing.llm("red sofa", "0")
         self.assertEqual(len(client.calls), 1)
 
+    def test_free_text_is_normalized(self) -> None:
+        """`Red Sofa` 與 ` red  sofa ` 正規化後相同：命中同一份快取，送給 LLM 的也是正規化後的文字。"""
+        client = self.client()
+        adapter = self.adapter(client)
+        first = adapter.llm("Red Sofa", None)
+        second = adapter.llm(" red  sofa ", None)
+        self.assertEqual((len(client.calls), first.source, second.source), (1, "即時 LLM", "demo 快取"))
+        self.assertEqual(second.expansion, first.expansion)
+        prompt = client.calls[0][1]
+        self.assertIn("red sofa", prompt)
+        self.assertNotIn("Red Sofa", prompt)
+        self.assertEqual(len(self.cache_files()), 1)
+
     def test_fake_b_round_trip(self) -> None:
         client = demo_qe.FakeB.mock_llm_client(fixture_path("llm", "mock_responses.json"))
         cfg = stub_config(llm_demo_cache_dir=str(self.demo))
@@ -480,6 +516,67 @@ class DemoCacheReuseTest(unittest.TestCase):
         self.assertEqual((len(client.calls), first.source, second.source),
                          (1, "即時（Mock LLM）", "demo 快取（Mock LLM）"))
         self.assertEqual(second.expansion, first.expansion)
+
+
+@unittest.skipUnless(importlib.util.find_spec("qe_ir.llm"), "B 的 llm 尚未 merge 進 main")
+class LiveSetupTest(unittest.TestCase):
+    """預設 llm = "live"：缺 API key／缺 openai 套件 → 設定問題（kind = "config"），只影響未快取的自由輸入。"""
+
+    NO_KEY = {"LLM_API_KEY": ""}  # B 的 resolve_api_key：環境變數為空 → 找 [llm] api_key（config.toml 沒有）→ 缺 key
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.demo = Path(tmp.name) / "llm_demo"
+
+    def adapter(self, client=None, **overrides):
+        cfg = stub_config(qe_impl="b", llm="live", llm_demo_cache_dir=str(self.demo), **overrides)
+        service = web.SearchService.from_config(cfg)
+        return demo_qe.QEAdapter(service.engine, cfg, web.load_settings(cfg), llm_client=client)
+
+    def test_missing_key_is_a_setup_error(self) -> None:
+        with mock.patch.dict(os.environ, self.NO_KEY):
+            with self.assertRaises(demo_qe.LLMSetupError) as ctx:
+                demo_qe.RealB.live_llm_client(stub_config(), 5.0)
+            self.assertEqual(ctx.exception.kind, "config")
+            self.assertIn("未設定 API key", ctx.exception.message)
+            self.assertIn("LLM_API_KEY", ctx.exception.message)
+            self.assertIn("README", ctx.exception.message)
+            adapter = self.adapter()
+            with self.assertRaises(demo_qe.LLMSetupError):
+                adapter.llm("blue chair", None)
+            self.assertEqual(adapter.llm("red sofa", "0").source, "擴展檔")  # WANDS query 不受影響
+        self.assertFalse(self.demo.exists() and any(self.demo.iterdir()))  # 失敗不寫快取
+
+    def test_missing_package_is_a_setup_error(self) -> None:
+        with mock.patch.object(demo_qe, "_has_openai", return_value=False), \
+                mock.patch.dict(os.environ, {"LLM_API_KEY": "test-key"}):
+            with self.assertRaises(demo_qe.LLMSetupError) as ctx:
+                self.adapter().llm("blue chair", None)
+        self.assertEqual(ctx.exception.kind, "config")
+        self.assertIn("openai", ctx.exception.message)
+
+    def test_cached_free_text_works_without_key(self) -> None:
+        """demo 快取命中時不需要 client：沒有 key 也能顯示查過的 query。"""
+        mock_client = demo_qe.RealB.mock_llm_client(fixture_path("llm", "mock_responses.json"))
+        self.adapter(mock_client).llm("red sofa", None)
+        with mock.patch.dict(os.environ, self.NO_KEY):
+            self.assertEqual(self.adapter().llm("Red Sofa", None).source, "demo 快取")
+
+    def test_test_suite_never_builds_real_client(self) -> None:
+        """正式 config 是 live，但測試的設定一律是 mock；即使有 key，整個查詢流程也不建立真實的 client。"""
+        self.assertEqual(web.load_settings(web.demo_config(use_local=False)).llm, "live")
+        self.assertEqual(web.load_settings(stub_config()).llm, "mock")
+        with mock.patch("qe_ir.llm.OpenAICompatClient") as real, \
+                mock.patch.dict(os.environ, {"LLM_API_KEY": "test-key"}):
+            for impl in ("fake", "b"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    service = web.SearchService.from_config(
+                        stub_config(qe_impl=impl, llm_demo_cache_dir=str(Path(tmp) / "llm_demo")))
+                    for text, qid in (("red sofa", "0"), ("Blue Velvet Chair", None), ("red sofa", None)):
+                        with self.subTest(impl=impl, text=text, qid=qid):
+                            self.assertEqual(service.search(text, qid)["llm"].status, "ok")
+        real.assert_not_called()
 
 
 if __name__ == "__main__":

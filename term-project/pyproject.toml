@@ -21,6 +21,7 @@ llm = [
     "openai>=3.69.1",
 ]     # LLM client（T05-01，成員 B）；待 D-17 選定供應商
 web = [
+    "openai>=3.69.1",  # demo 預設 [demo] llm = "live"：自由輸入即時呼叫 LLM（D-44）；B 的 llm 分組不變
     "streamlit>=1.69.0",  # Web demo（T03-01；D-29）；測試用 streamlit.testing.v1.AppTest；列入 default-groups，CI 會安裝
 ]
 dev = [

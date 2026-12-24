@@ -38,7 +38,7 @@ ENGINES = ("stub", "index")
 QE_IMPLS = ("fake", "b")
 LLM_MODES = ("mock", "live")
 QE_MODEL = "bm25"     # QE 欄的計分模型（與 baseline 對齊）
-FAILED = ("error", "timeout", "missing")  # ColumnResult.status：該欄失敗（目前只有 LLM 欄會失敗）
+FAILED = ("error", "timeout", "missing", "config")  # ColumnResult.status：該欄失敗（目前只有 LLM 欄會失敗）
 ORIG_COLOR, EXPANSION_COLOR = "blue", "orange"  # 原 query 詞／擴展詞（T03-03）
 UNJUDGED = "未標註"
 LABEL_DOTS = {"Exact": "🟢", "Partial": "🟠", "Irrelevant": "🔴", UNJUDGED: "⚪"}  # 卡片標題前的標註圓點
@@ -123,7 +123,8 @@ class ColumnResult:
     """一欄的結果：`ranked` 為完整名次（最多 `[output] depth` 筆），畫面只顯示前 top_k 筆。
 
     status：ok（有結果或零結果）、error／timeout（即時 LLM 失敗，可重試）、missing（WANDS query 沒有擴展檔紀錄，
-    重試無效；`error` 為簡短訊息與取得方式）、pending（尚未實作的欄）。
+    重試無效；`error` 為簡短訊息與取得方式）、config（即時 LLM 的設定問題：缺 API key 或套件，重試無效）、
+    pending（尚未實作的欄）。
     model、query：實際送進 `engine.search` 的計分模型與加權 query，`explain` 用同一組才會加總等於分數。
     """
 
@@ -319,7 +320,7 @@ class SearchService:
 
     def column(self, name: str, text: str, qid: str | None) -> ColumnResult:
         """一欄的完整名次。排序模型欄＝`engine.search_text`；rocchio／llm 欄＝轉接層的 (orig, expansion)
-        經 compose(λ) 後以 bm25 計分；LLM 欄失敗時回傳 status = error／timeout／missing（不 raise）。"""
+        經 compose(λ) 後以 bm25 計分；LLM 欄失敗時回傳 status = error／timeout／missing／config（不 raise）。"""
         if name in api.MODELS:  # 等同 engine.search_text：以 analyze 後的原始 tf 為權重
             query = {t: float(n) for t, n in Counter(api.analyze(text)).items()}
             ranked = tuple(self.engine.search(query, name, k=self.depth)) if query else ()
@@ -457,6 +458,10 @@ def _render_column(st: Any, service: SearchService, results: dict[str, ColumnRes
     if result.status == "missing":  # 缺擴展檔或缺紀錄：重試無效，只說明取得方式（訊息內已含）
         st.error(f"{COLUMN_LABELS[name]} 沒有擴展檔資料：{result.error or ''}", icon="⚠️")
         st.caption("其他欄不受影響。WANDS query 只讀擴展檔（CONTRACTS §9-7）；放好擴展檔後重新啟動 demo。")
+        return
+    if result.status == "config":  # 缺 API key／套件：設定問題，重試無效（訊息內已含設定方式）
+        st.warning(f"{COLUMN_LABELS[name]} 無法即時呼叫：{result.error or ''}", icon="🔑")
+        st.caption("其他欄不受影響。這是設定問題，重試無效；設定完成後重新啟動 demo。")
         return
     if result.status in FAILED:
         what = "逾時" if result.status == "timeout" else "失敗"

@@ -10,6 +10,7 @@ web.py（UI 與查詢服務）只透過 `QEAdapter` 取用，不直接 import B 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import sys
 from collections import Counter
@@ -44,6 +45,22 @@ class LiveLLMError(Exception):
         super().__init__(message)
         self.kind = kind
         self.message = message
+
+
+class LLMSetupError(LiveLLMError):
+    """即時 LLM 的設定問題（缺 API key、缺 openai 套件）：kind = "config"，重試無效；只影響自由輸入的 LLM 欄，
+    WANDS query（讀擴展檔）與 demo 快取命中的自由輸入不受影響。"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("config", message)
+
+
+LLM_SETUP_HOWTO = "設定方式見 README 的「Web demo › 即時 LLM」"
+
+
+def _has_openai() -> bool:
+    """openai 套件是否已安裝（web 分組已包含；測試以 mock 取代本函式模擬缺套件）。"""
+    return importlib.util.find_spec("openai") is not None
 
 
 class MissingExpansionError(LiveLLMError):
@@ -271,11 +288,20 @@ class RealB:
         B 的 client 未設定 SDK 的 max_retries，openai SDK 失敗時會自動重試 2 次，最壞等待約 3 × llm_timeout_s
         （plans/T03-demo.md §5：以縮短單次逾時取代修改 B 的 llm.py，保留重試帶來的容錯）。
 
-        缺 API key 時 B 的 `resolve_api_key` raise RuntimeError → 只在 LLM 欄顯示錯誤。
+        缺 openai 套件，或 B 的 `resolve_api_key` 找不到 key（raise RuntimeError）→ LLMSetupError（設定問題，
+        只在 LLM 欄顯示說明，不提示重試）。
         """
+        if not _has_openai():
+            raise LLMSetupError("缺少 openai 套件，自由輸入無法使用 LLM 擴展；WANDS query 讀擴展檔，不受影響。"
+                                f"請執行 uv sync（web 分組已包含 openai）；{LLM_SETUP_HOWTO}")
         from qe_ir.llm import OpenAICompatClient, resolve_api_key
 
-        key = resolve_api_key(cfg)
+        try:
+            key = resolve_api_key(cfg)
+        except RuntimeError:
+            env = cfg.get("llm", "api_key_env", "LLM_API_KEY") or "LLM_API_KEY"
+            raise LLMSetupError(f"未設定 API key（環境變數 {env}，或 config.local.toml 的 [llm] api_key），"
+                                f"自由輸入無法使用 LLM 擴展；WANDS query 讀擴展檔，不受影響。{LLM_SETUP_HOWTO}") from None
         return OpenAICompatClient(key, base_url=str(cfg.get("llm", "base_url")), timeout=timeout), (key,)
 
     @staticmethod
@@ -418,6 +444,10 @@ class QEAdapter:
     def llm(self, text: str, qid: str | None) -> Expansion:
         """WANDS query → 擴展檔（來自正式快取），沒有紀錄則該欄錯誤；自由輸入 → demo 快取，未命中才即時 LLM。
 
+        自由輸入先以 `normalize_query` 正規化（去頭尾空白、合併空白、轉小寫）：查快取與送給 LLM 的都是正規化後的文字，
+        `Red Sofa` 與 ` red  sofa ` 共用同一份快取。缺 API key／缺套件 → LLMSetupError（kind = "config"），
+        demo 快取命中時不需要 client，因此不受影響。
+
         `[demo] llm_reuse_cache = true`（預設）時，自由輸入先以與 B 相同的 key（model、prompt、params）查
         `llm_demo_cache_dir`：命中直接使用（來源「demo 快取」），快取檔損壞或讀不出來視同未命中；
         未命中才呼叫 B 的 `expand_query_live_for_demo`（成功才寫入 demo 快取）。
@@ -431,12 +461,15 @@ class QEAdapter:
             return found
         if qid is not None:
             raise MissingExpansionError(self.missing_llm_message(qid, text))
+        text = normalize_query(text)
         try:
             kwargs = self._llm_kwargs()
             cached = self._from_demo_cache(text, kwargs) if self.reuse_cache else None
             if cached is not None:
                 return Expansion(dict(cached["orig"]), dict(cached["expansion"]), self.llm_source(cached=True))
             rec = self.b.expand_query_live_for_demo(text, self._client(), **kwargs)
+        except LiveLLMError:  # 已分類（設定問題），訊息可直接顯示
+            raise
         except Exception as exc:  # noqa: BLE001 - 即時 LLM 的任何失敗都只影響 LLM 欄
             raise describe_failure(exc, self._secrets) from None
         return Expansion(dict(rec["orig"]), dict(rec["expansion"]), self.llm_source())

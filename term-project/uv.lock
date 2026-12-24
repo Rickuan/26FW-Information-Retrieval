@@ -3779,6 +3779,7 @@ verify = [
     { name = "pyserini" },
 ]
 web = [
+    { name = "openai" },
     { name = "streamlit" },
 ]
 
@@ -3796,7 +3797,10 @@ dev = [
 ]
 llm = [{ name = "openai", specifier = ">=3.69.1" }]
 verify = [{ name = "pyserini", specifier = ">=2.5.0" }]
-web = [{ name = "streamlit", specifier = ">=1.69.0" }]
+web = [
+    { name = "openai", specifier = ">=3.69.1" },
+    { name = "streamlit", specifier = ">=1.69.0" },
+]
 
 [[package]]
 name = "threadpoolctl"

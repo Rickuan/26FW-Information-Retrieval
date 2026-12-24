@@ -6,6 +6,7 @@ import argparse
 import contextlib
 from collections import Counter
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -25,12 +26,32 @@ STUB = {"engine": "stub", "llm_demo_cache_dir": str(Path(_TMP.name) / "llm_demo"
         # 測試不依 config.toml 的 J2 設定（output/ 擴展檔不進版控）：固定用 fixture 與暫代品
         "qe_impl": "fake", "rocchio_expansion": "fixtures/expansions/rocchio__fixture.jsonl", "llm_expansion": "fixtures/expansions/llm__fixture.jsonl",
         # 本檔測即時路徑（含失敗標記），各測試共用同一個 demo 快取 → 關閉重複使用；重複使用另見 demo_qe.test.py
-        "llm_reuse_cache": False}
+        "llm_reuse_cache": False,
+        # config.toml 預設 llm = "live"；測試一律明確使用 Mock LLM，不呼叫 API
+        "llm": "mock"}
 
 
 def stub_config(**overrides):
     """config.toml（不讀本機覆寫）+ stub 引擎 + 指定的 `[demo]` 覆寫。"""
     return web.demo_config({**STUB, **overrides}, use_local=False)
+
+
+class _NoRealLLMClient:
+    """測試防護：測試一律使用 Mock，任何路徑建立 B 的真實 client（OpenAICompatClient）都直接失敗，絕不呼叫 API。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        raise AssertionError("測試不得建立真實的 LLM client")
+
+
+_GUARD = mock.patch("qe_ir.llm.OpenAICompatClient", _NoRealLLMClient)
+
+
+def setUpModule() -> None:
+    _GUARD.start()
+
+
+def tearDownModule() -> None:
+    _GUARD.stop()
 
 
 class SettingsTest(unittest.TestCase):
@@ -446,6 +467,23 @@ class PageTest(unittest.TestCase):
             self.assertGreater(len(at.columns[i].expander), 0)
         others = [c.value for c in at.columns[0].caption if "其他欄" in c.value]
         self.assertTrue(others and all(c.endswith("LLM ✕") for c in others), others)
+
+    def test_missing_api_key_is_a_setup_notice(self) -> None:
+        """預設 live + B 的實作、沒有 API key：自由輸入的 LLM 欄顯示設定說明（不提示重試），其他欄照常。"""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LLM_API_KEY": ""}):
+            at = self.search(self.page(qe_impl="b", llm="live", llm_reuse_cache=True,
+                                       llm_demo_cache_dir=str(Path(tmp) / "llm_demo")), "red velvet sofa")
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.error), 0)
+        llm = at.columns[2]
+        self.assertEqual(len(llm.warning), 1)
+        self.assertIn("未設定 API key", llm.warning[0].value)
+        self.assertIn("WANDS query", llm.warning[0].value)
+        captions = [c.value for c in llm.caption]
+        self.assertIn("其他欄不受影響。這是設定問題，重試無效；設定完成後重新啟動 demo。", captions)
+        self.assertFalse(any("重試。" in c and "再按一次" in c for c in captions))
+        for i in range(2):
+            self.assertGreater(len(at.columns[i].expander), 0)
 
     def test_highlight_and_weights_on_page(self) -> None:
         at = self.search(self.page(), "big red sofa")  # 自由輸入（非 fixture query）→ Mock LLM 擴展（couch…）
