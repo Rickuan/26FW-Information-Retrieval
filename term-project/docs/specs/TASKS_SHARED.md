@@ -1,15 +1,15 @@
 # 共同 Task
 
-> 由成員 A、成員 B 共同完成。依賴寫成 `T04-01（A）`、`T06-04（B）`。所有 task 另須符合 [AGENTS.md](../../AGENTS.md) 的全域 DoD。
+> 由成員 A、成員 B 共同完成。依賴寫成 `T04-01（A）`、`T06-04（B）`。所有 task 另須符合 [AGENTS.md](../../AGENTS.md) 的全域 DoD。狀態：✅ 完成／⏳ 未完成，附 DECISIONS 編號或報告。
 
 ## 必做
 
-| ID | 任務 | 依賴 | DoD |
-|---|---|---|---|
-| T08-01 | 報告骨架 + 限制與威脅段落 | T06-02（B）、T02-06（A） | 各節依下方對應表建立標題與待填摘要；限制段涵蓋 LLM 洩漏、未標註文件、無獨立 test、Pyserini 差異，且與實際做法一致 |
-| T08-02 | 重現流程 `reproduce` 子命令（自正式快取重跑至結果）+ README；`src/qe_ir/experiments/reproduce.py` 由 A 撰寫，B 提供自己模組的公開函式並 review | T00-01（A）+ 全部必做 task；D-05 | 乾淨環境下 `uv run python src/main.py reproduce` 可重現主表；流程不讀 demo 快取；交接產物的取得方式依 D-05 |
-| T08-03 | 結果合成總表（J3：排序模型 + QE 方法 + 顯著性） | T06-04（B）、T04-01（A） | 單一總表可由指令重生 |
-| T08-04 | 簡報 | T08-01 | 依課程要求；含 demo 展示 |
+| ID | 狀態 | 任務 | 依賴 | DoD |
+|---|---|---|---|---|
+| T08-01 | ⏳（報告格式待 D-07） | 報告骨架 + 限制與威脅段落 | T06-02（B）、T02-06（A） | 各節依下方對應表建立標題與待填摘要；限制段涵蓋 LLM 洩漏、未標註文件、無獨立 test、Pyserini 差異，且與實際做法一致 |
+| T08-02 | ✅（D-42；[README「重現」](../../README.md#重現reproduce)；[T08 計畫](../../plans/.done.T08-results.md)）。**例外**：DoD「交接產物的取得方式依 D-05」待 D-05 定案；目前 `reproduce` 需要手動把 LLM 正式快取放到 `[qe] llm_cache_dir` | 重現流程 `reproduce` 子命令（自正式快取重跑至結果）+ README；`src/qe_ir/experiments/reproduce.py` 由 A 撰寫，B 提供自己模組的公開函式並 review | T00-01（A）+ 全部必做 task；D-05 | 乾淨環境下 `uv run python src/main.py reproduce` 可重現主表；流程不讀 demo 快取；交接產物的取得方式依 D-05 |
+| T08-03 | ✅（D-41；[results](../reports/results.md)，`rank-report results` 重生） | 結果合成總表（J3：排序模型 + QE 方法 + 顯著性） | T06-04（B）、T04-01（A） | 單一總表可由指令重生 |
+| T08-04 | ⏳ | 簡報 | T08-01 | 依課程要求；含 demo 展示 |
 
 ## 加分
 
